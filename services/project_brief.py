@@ -1,7 +1,7 @@
 import json
-from datetime import datetime
 from pathlib import Path
 
+from database.time_utils import utc_now
 from services.file_writer import safe_project_path
 from services.project_overview import project_overview
 from services.system_blueprint import ensure_project_blueprint
@@ -20,7 +20,7 @@ def build_project_brief(project_id: int) -> dict | None:
     lines = [
         f"# {project['name']} Project Brief",
         "",
-        f"Generated: {datetime.utcnow().isoformat()} UTC",
+        f"Generated: {utc_now().isoformat()} UTC",
         "",
         "## Purpose",
         project.get("description") or blueprint.get("goal") or "No project purpose recorded yet.",

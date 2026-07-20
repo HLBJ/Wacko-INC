@@ -95,12 +95,14 @@ def run_job(job_id: int):
         return
     payload = job_payload(job)
     record_job_event(job.id, job.project_id, f"Job started: {job.title or job.job_type}.", data={"job_type": job.job_type})
+    emit_job_event = lambda message, level="INFO", data=None: record_job_event(job.id, job.project_id, message, level, data)
 
     if job.job_type in {"agent_project_run", "agent_project_update"}:
         result = run_project_tasks(
             job.project_id,
             skip_task_ids=set(payload.get("skip_task_ids", [])),
             output_dir=payload.get("output_dir"),
+            emit_event=emit_job_event,
         )
         record_job_event(job.id, job.project_id, "Agent project run completed.", data={"result_count": len(result or [])})
     elif job.job_type == "full_cycle":
@@ -108,6 +110,7 @@ def run_job(job_id: int):
             job.project_id,
             skip_task_ids=set(payload.get("skip_task_ids", [])),
             output_dir=payload.get("output_dir"),
+            emit_event=emit_job_event,
         )
         if should_cancel(job_id):
             return
@@ -128,7 +131,7 @@ def run_job(job_id: int):
             payload,
             run_build_with_repairs,
             should_cancel,
-            emit_event=lambda message, level="INFO", data=None: record_job_event(job.id, job.project_id, message, level, data),
+            emit_event=emit_job_event,
         )
     else:
         raise ValueError(f"Unsupported job type: {job.job_type}")
@@ -150,6 +153,10 @@ def main():
             record_job_event(job.id, job.project_id, "Job failed.", level="ERROR", data={"error": error})
         mark_failed(job_id, error)
         raise
+    finally:
+        from services.job_queue import start_next_queued_job
+
+        start_next_queued_job()
 
 
 if __name__ == "__main__":

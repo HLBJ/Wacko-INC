@@ -10,9 +10,9 @@ CATEGORY_RULES = [
     ("SECURITY", ["security", "hack", "breach", "vulnerability", "password leaked", "data leak"], "security", "HIGH"),
     ("BUG", ["bug", "error", "crash", "broken", "failed", "does not work", "exception"], "backend", "HIGH"),
     ("ACCESS", ["login", "password", "account", "permission", "access", "auth"], "backend", "HIGH"),
-    ("FEATURE", ["feature", "request", "could you add", "enhancement", "would like"], "manager", "MEDIUM"),
     ("PERFORMANCE", ["slow", "timeout", "performance", "lag", "takes long"], "testing", "MEDIUM"),
     ("UI", ["screen", "button", "layout", "page", "mobile", "display"], "frontend", "MEDIUM"),
+    ("FEATURE", ["feature", "request", "could you add", "enhancement", "would like"], "fullstack", "MEDIUM"),
 ]
 
 
@@ -172,6 +172,11 @@ def escalate_ticket(ticket_id: int):
             assigned_agent=classification["assigned_agent"],
             priority=classification["priority"],
             requires_approval=True,
+            acceptance_criteria=(
+                "- The customer issue is classified into the correct specialist lane.\n"
+                "- The project change, investigation note, or escalation path addresses the customer message.\n"
+                "- The handoff includes customer impact, files changed if any, risks, and validation steps."
+            ),
         )
         ticket.category = classification["category"]
         ticket.priority = classification["priority"]

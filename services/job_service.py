@@ -2,10 +2,10 @@ import json
 import os
 import signal
 import subprocess
-from datetime import datetime
 
 from database.db import SessionLocal
 from database.models import Job
+from database.time_utils import utc_now
 
 
 def create_job(
@@ -59,12 +59,12 @@ def mark_running(job_id: int):
             return None
         if job.cancel_requested:
             job.status = "CANCELLED"
-            job.completed_at = datetime.utcnow()
+            job.completed_at = utc_now()
             db.commit()
             db.refresh(job)
             return job
         job.status = "RUNNING"
-        job.started_at = datetime.utcnow()
+        job.started_at = utc_now()
         db.commit()
         db.refresh(job)
         return job
@@ -81,13 +81,13 @@ def mark_completed(job_id: int, output_text: str = ""):
         if job.cancel_requested:
             job.status = "CANCELLED"
             job.output_text = output_text
-            job.completed_at = datetime.utcnow()
+            job.completed_at = utc_now()
             db.commit()
             db.refresh(job)
             return job
         job.status = "COMPLETED"
         job.output_text = output_text
-        job.completed_at = datetime.utcnow()
+        job.completed_at = utc_now()
         db.commit()
         db.refresh(job)
         return job
@@ -103,7 +103,7 @@ def mark_failed(job_id: int, error_text: str):
             return None
         job.status = "FAILED"
         job.error_text = error_text
-        job.completed_at = datetime.utcnow()
+        job.completed_at = utc_now()
         db.commit()
         db.refresh(job)
         return job
@@ -121,7 +121,7 @@ def cancel_job(job_id: int):
         job.cancel_requested = 1
         if job.status in {"PENDING", "RUNNING"}:
             job.status = "CANCELLED"
-            job.completed_at = datetime.utcnow()
+            job.completed_at = utc_now()
         db.commit()
         db.refresh(job)
         if process_id:

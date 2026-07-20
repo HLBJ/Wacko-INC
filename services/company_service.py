@@ -2,6 +2,7 @@ import json
 import re
 from pathlib import Path
 
+from agents.registry import AGENT_PROFILES
 from llm import model_for, run_model
 from services.architecture_contract import contract_for_stack, detect_stack_from_path, write_contract
 from services.orchestrator import run_task
@@ -16,37 +17,43 @@ from services.task_service import TaskService
 DEFAULT_TASKS = [
     {
         "title": "Create product brief and release scope",
-        "description": "Define the target user, core value proposition, must-have features, and out-of-scope items.",
+        "description": "Define the target user, core value proposition, must-have features, out-of-scope items, and the specialist delivery lanes.",
         "assigned_agent": "manager",
         "priority": "HIGH",
     },
     {
         "title": "Design frontend user experience",
-        "description": "Create the main screens, user flows, layout requirements, and component plan.",
+        "description": "Create the main screens, user flows, layout requirements, and component plan. Own only frontend/client deliverables.",
         "assigned_agent": "frontend",
         "priority": "HIGH",
     },
     {
         "title": "Design backend API and domain model",
-        "description": "Define API endpoints, business logic, authentication needs, and service boundaries.",
+        "description": "Define API endpoints, business logic, authentication needs, and service boundaries. Own only backend/API deliverables.",
         "assigned_agent": "backend",
         "priority": "HIGH",
     },
     {
         "title": "Design database schema",
-        "description": "Define tables, relationships, indexes, and migration strategy.",
+        "description": "Define tables, relationships, indexes, and migration strategy. Own only data model and persistence deliverables.",
         "assigned_agent": "database",
         "priority": "MEDIUM",
     },
     {
+        "title": "Integrate architecture and specialist handoffs",
+        "description": "Review frontend, backend, database, security, and testing decisions for cross-stack fit, release readiness, and clean handoffs.",
+        "assigned_agent": "fullstack",
+        "priority": "HIGH",
+    },
+    {
         "title": "Review security and privacy risks",
-        "description": "Identify authentication, authorization, secrets, dependency, and data privacy risks.",
+        "description": "Identify authentication, authorization, secrets, dependency, and data privacy risks. Own only security and hardening deliverables.",
         "assigned_agent": "security",
         "priority": "HIGH",
     },
     {
         "title": "Create test strategy",
-        "description": "Plan unit, integration, UI, regression, and performance testing for the first release.",
+        "description": "Plan unit, integration, UI, regression, and performance testing for the first release. Own only test and validation deliverables.",
         "assigned_agent": "testing",
         "priority": "MEDIUM",
     },
@@ -151,6 +158,26 @@ def fallback_tasks_for_goal(goal: str) -> list[dict]:
     return unique
 
 
+def default_acceptance_criteria(task: dict) -> str:
+    agent = str(task.get("assigned_agent") or "manager")
+    title = str(task.get("title") or "Task")
+    description = str(task.get("description") or "").strip()
+    criteria = [
+        f"{title} is completed within the {agent} ownership lane.",
+        "The output addresses the task details without taking over another specialist lane.",
+        "A concise handoff names files changed, assumptions, risks, and validation steps.",
+    ]
+    if agent in {"frontend", "backend", "database", "fullstack"}:
+        criteria.append("Real project files are created or updated using relative paths.")
+    if agent == "security":
+        criteria.append("Blocking security risks are identified with concrete hardening recommendations or fixes.")
+    if agent == "testing":
+        criteria.append("Relevant validation commands or test cases are added or documented.")
+    if description:
+        criteria.append(f"The result satisfies: {description[:240]}")
+    return "\n".join(f"- {item}" for item in criteria)
+
+
 def submit_company_goal(
     goal: str,
     auto_start: bool = True,
@@ -199,6 +226,7 @@ def submit_company_goal(
             assigned_agent=task_data["assigned_agent"],
             priority=task_data.get("priority", "MEDIUM"),
             requires_approval=True,
+            acceptance_criteria=task_data.get("acceptance_criteria", ""),
         )
         created_tasks.append(task)
 
@@ -268,6 +296,7 @@ def submit_project_update(
             assigned_agent=task_data["assigned_agent"],
             priority=task_data.get("priority", "MEDIUM"),
             requires_approval=True,
+            acceptance_criteria=task_data.get("acceptance_criteria", ""),
         )
         created_tasks.append(task)
 
@@ -285,6 +314,7 @@ def submit_project_update(
 
 def create_manager_plan(goal: str, stack: str = "auto") -> dict:
     template_key, template = template_for(stack)
+    roster = format_agent_roster()
     prompt = f"""
 You are the Manager Agent for Wacko Inc, a local AI software development company.
 
@@ -299,6 +329,9 @@ Requested stack/template:
 Template description:
 {template["description"]}
 
+Available specialist roster:
+{roster}
+
 Return only valid JSON. Do not include markdown fences or commentary.
 
 Schema:
@@ -309,8 +342,9 @@ Schema:
   "tasks": [
     {{
       "title": "task title",
-      "description": "clear task details and acceptance criteria",
-      "assigned_agent": "manager|frontend|backend|database|security|testing|marketing|support",
+      "description": "clear task details",
+      "acceptance_criteria": "bullet-style definition of done for this specialist lane",
+      "assigned_agent": "manager|fullstack|frontend|backend|database|security|testing|marketing|support",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]
@@ -319,8 +353,14 @@ Schema:
 Rules:
 - Create enough tasks for a small team to execute the goal end to end.
 - Assign each task to the best specialist agent.
+- Split work across distinct specialists instead of giving broad implementation ownership to one agent.
+- Every agent on the roster has more than 20 years of experience; write tasks that use senior judgment rather than junior checklist work.
 - Include security and testing tasks for software projects.
 - Include marketing/support tasks only when relevant.
+- Use Senior Fullstack Engineer for architecture integration, cross-stack review, release readiness, and coordination between frontend, backend, database, security, and testing.
+- Frontend, backend, database, security, testing, and support report to Senior Fullstack Engineer for internal approvals.
+- Senior Fullstack Engineer and Marketing report to Manager for internal approvals.
+- Manager should only ask the CEO to approve plans, strategy, major scope decisions, and release/business decisions.
 - Implementation tasks must update the seeded project structure instead of inventing unrelated folders.
 - Assign backend API, email, database, authentication, and third-party integration work to backend or database agents, not frontend.
 - Assign frontend only when the task creates or changes actual UI/client files.
@@ -336,6 +376,7 @@ Rules:
 
 
 def create_update_plan(instructions: str, context: dict) -> dict:
+    roster = format_agent_roster()
     prompt = f"""
 You are the Manager Agent for Wacko Inc.
 
@@ -347,6 +388,9 @@ CEO update request:
 Existing project:
 {format_project_context(context)}
 
+Available specialist roster:
+{roster}
+
 Return only valid JSON. Do not include markdown fences or commentary.
 
 Schema:
@@ -357,8 +401,9 @@ Schema:
   "tasks": [
     {{
       "title": "task title",
-      "description": "clear update task details and acceptance criteria",
-      "assigned_agent": "manager|frontend|backend|database|security|testing|marketing|support",
+      "description": "clear update task details",
+      "acceptance_criteria": "bullet-style definition of done for this specialist lane",
+      "assigned_agent": "manager|fullstack|frontend|backend|database|security|testing|marketing|support",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]
@@ -367,7 +412,13 @@ Schema:
 Rules:
 - Prefer update tasks over greenfield creation tasks.
 - Assign implementation changes to frontend, backend, or database agents.
+- Split requested work across the smallest useful set of distinct specialists.
+- Every agent on the roster has more than 20 years of experience; assign senior-level ownership, not generic helper chores.
 - Include testing and security review tasks when code changes are requested.
+- Use Senior Fullstack Engineer for architecture integration, cross-stack technical review, and release readiness.
+- Specialist implementation agents report to Senior Fullstack Engineer for internal approvals.
+- Senior Fullstack Engineer and Marketing report to Manager for internal approvals.
+- Manager should only ask CEO approval for plan, strategy, scope, or release decisions.
 - Each implementation task must tell the agent to write changed files with relative paths.
 - Do not ask the CEO to manually create tasks.
 """
@@ -406,6 +457,17 @@ Rules:
     return normalize_plan(instructions, parsed)
 
 
+def format_agent_roster() -> str:
+    rows = []
+    for key, profile in AGENT_PROFILES.items():
+        rows.append(
+            f"- {key}: {profile.get('title', profile['name'])}, "
+            f"{profile.get('years_experience', 20)}+ years. "
+            f"Owns: {profile.get('task_focus', profile['description'])}"
+        )
+    return "\n".join(rows)
+
+
 def parse_json_plan(output: str) -> dict | None:
     if output.startswith("LOCAL_MODEL_"):
         return None
@@ -429,12 +491,13 @@ def parse_json_plan(output: str) -> dict | None:
 def normalize_plan(goal: str, plan: dict) -> dict:
     tasks = plan.get("tasks") or []
     normalized_tasks = []
-    valid_agents = {"manager", "frontend", "backend", "database", "security", "testing", "marketing", "support"}
+    valid_agents = set(AGENT_PROFILES.keys())
     valid_priorities = {"HIGH", "MEDIUM", "LOW"}
 
     for task in tasks:
         title = str(task.get("title") or "Untitled task").strip()
         description = str(task.get("description") or "").strip()
+        acceptance_criteria = str(task.get("acceptance_criteria") or "").strip()
         assigned_agent = str(task.get("assigned_agent") or "manager").strip().lower()
         priority = str(task.get("priority") or "MEDIUM").strip().upper()
 
@@ -446,6 +509,7 @@ def normalize_plan(goal: str, plan: dict) -> dict:
         normalized_tasks.append({
             "title": title,
             "description": description,
+            "acceptance_criteria": acceptance_criteria,
             "assigned_agent": assigned_agent,
             "priority": priority,
         })
@@ -453,12 +517,67 @@ def normalize_plan(goal: str, plan: dict) -> dict:
     if not normalized_tasks:
         normalized_tasks = DEFAULT_TASKS
 
+    normalized_tasks = ensure_specialist_split(goal, normalized_tasks)
+    for task in normalized_tasks:
+        if not task.get("acceptance_criteria"):
+            task["acceptance_criteria"] = default_acceptance_criteria(task)
+
     return {
         "project_name": str(plan.get("project_name") or "AI Company Project").strip(),
         "project_description": str(plan.get("project_description") or goal).strip(),
         "manager_summary": str(plan.get("manager_summary") or "Manager generated an execution plan.").strip(),
         "tasks": normalized_tasks,
     }
+
+
+def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
+    """Keep manager output from collapsing software delivery into one agent."""
+    text = " ".join(
+        [goal, *[task["title"] for task in tasks], *[task["description"] for task in tasks]]
+    ).lower()
+    assigned = {task["assigned_agent"] for task in tasks}
+    software_keywords = {
+        "api",
+        "app",
+        "application",
+        "auth",
+        "backend",
+        "build",
+        "code",
+        "dashboard",
+        "database",
+        "frontend",
+        "integration",
+        "portal",
+        "release",
+        "software",
+        "system",
+        "ui",
+        "workflow",
+    }
+    is_software_delivery = bool(assigned.intersection({"frontend", "backend", "database", "fullstack"})) or any(
+        keyword in text for keyword in software_keywords
+    )
+    if not is_software_delivery:
+        return tasks
+
+    required = ["fullstack", "security", "testing"]
+    enriched = [*tasks]
+
+    for fallback in DEFAULT_TASKS:
+        agent = fallback["assigned_agent"]
+        if agent in required and agent not in assigned:
+            enriched.append(fallback)
+            assigned.add(agent)
+
+    implementation_agents = {"frontend", "backend", "database"}
+    if not assigned.intersection(implementation_agents):
+        for fallback in DEFAULT_TASKS:
+            if fallback["assigned_agent"] in {"frontend", "backend"}:
+                enriched.append(fallback)
+                assigned.add(fallback["assigned_agent"])
+
+    return enriched
 
 
 def fallback_plan(goal: str, manager_output: str) -> dict:
@@ -477,24 +596,140 @@ def fallback_plan(goal: str, manager_output: str) -> dict:
     }
 
 
+AGENT_RUN_PHASE = {
+    "manager": 0,
+    "frontend": 10,
+    "backend": 10,
+    "database": 10,
+    "support": 15,
+    "security": 20,
+    "testing": 20,
+    "fullstack": 30,
+    "marketing": 40,
+}
+
+BLOCKING_RUN_STATUSES = {"FAILED", "NEEDS_CHANGES"}
+
+
+def order_runnable_tasks(tasks: list) -> list:
+    priority_order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+    status_order = {"NEEDS_CHANGES": 0, "BACKLOG": 1}
+
+    return sorted(
+        tasks,
+        key=lambda task: (
+            AGENT_RUN_PHASE.get(task.assigned_agent, 50),
+            status_order.get(task.status, 2),
+            priority_order.get(task.priority, 1),
+            task.created_at,
+            task.id,
+        ),
+    )
+
+
+def _blocked_phase_result(task, reason: str) -> dict:
+    return {
+        "task_id": task.id,
+        "task_title": task.title,
+        "agent_name": task.assigned_agent,
+        "status": "BLOCKED",
+        "message": reason,
+    }
+
+
 def run_project_tasks(
     project_id: int,
     skip_task_ids: set | None = None,
     output_dir: str | None = None,
+    emit_event=None,
 ) -> list[dict]:
+    emit_event = emit_event or (lambda message, level="INFO", data=None: None)
     skip_task_ids = skip_task_ids or set()
     tasks = TaskService.list_tasks(project_id)
     runnable = [
         task for task in tasks
         if task.id not in skip_task_ids and task.status in {"BACKLOG", "NEEDS_CHANGES"}
     ]
-
-    priority_order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
-    runnable.sort(key=lambda task: (priority_order.get(task.priority, 1), task.created_at))
+    runnable = order_runnable_tasks(runnable)
+    if not runnable:
+        emit_event(
+            "No runnable specialist tasks found.",
+            data={"project_id": project_id},
+        )
+        return []
 
     results = []
-    for task in runnable:
-        result = run_task(task.id, output_dir=output_dir)
-        if result is not None:
-            results.append(result)
+    phases = sorted({AGENT_RUN_PHASE.get(task.assigned_agent, 50) for task in runnable})
+    for phase in phases:
+        phase_tasks = [
+            task for task in runnable
+            if AGENT_RUN_PHASE.get(task.assigned_agent, 50) == phase
+        ]
+        emit_event(
+            f"Starting specialist phase {phase}.",
+            data={
+                "phase": phase,
+                "tasks": [
+                    {"id": task.id, "title": task.title, "agent": task.assigned_agent}
+                    for task in phase_tasks
+                ],
+            },
+        )
+        phase_results = []
+        for task in phase_tasks:
+            emit_event(
+                f"Running {task.assigned_agent} task #{task.id}: {task.title}.",
+                data={
+                    "phase": phase,
+                    "task_id": task.id,
+                    "task_title": task.title,
+                    "agent": task.assigned_agent,
+                },
+            )
+            result = run_task(task.id, output_dir=output_dir)
+            if result is not None:
+                phase_results.append(result)
+                results.append(result)
+                emit_event(
+                    f"{task.assigned_agent} task #{task.id} finished with {result.get('status', 'UNKNOWN')}.",
+                    data={
+                        "phase": phase,
+                        "task_id": task.id,
+                        "agent": task.assigned_agent,
+                        "status": result.get("status"),
+                        "result": result,
+                    },
+                )
+
+        blocking = [
+            result for result in phase_results
+            if result.get("status") in BLOCKING_RUN_STATUSES
+        ]
+        if blocking:
+            blocker_labels = ", ".join(
+                f"{result.get('agent_name', 'agent')} task #{result.get('task_id')}"
+                for result in blocking
+            )
+            reason = (
+                "Later specialist phases are blocked until this phase is corrected: "
+                f"{blocker_labels}."
+            )
+            blocked_tasks = [
+                {"id": task.id, "title": task.title, "agent": task.assigned_agent}
+                for task in runnable
+                if AGENT_RUN_PHASE.get(task.assigned_agent, 50) > phase
+            ]
+            emit_event(
+                reason,
+                level="WARN",
+                data={
+                    "phase": phase,
+                    "blockers": blocking,
+                    "blocked_tasks": blocked_tasks,
+                },
+            )
+            for task in runnable:
+                if AGENT_RUN_PHASE.get(task.assigned_agent, 50) > phase:
+                    results.append(_blocked_phase_result(task, reason))
+            break
     return results

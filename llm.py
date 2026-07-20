@@ -10,24 +10,91 @@ OLLAMA_URL = f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate"
 OLLAMA_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "99999"))
 OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "1600"))
 
+MODEL_ROLE_ALIASES = {
+    "frontend": "developer",
+    "backend": "developer",
+    "database": "developer",
+    "fullstack": "developer",
+    "marketing": "manager",
+    "support": "manager",
+}
+
+DEFAULT_PREFLIGHT_ROLES = [
+    "manager",
+    "developer",
+    "frontend",
+    "backend",
+    "database",
+    "fullstack",
+    "reviewer",
+    "security",
+    "testing",
+    "marketing",
+    "support",
+]
+
+
+def _settings() -> dict:
+    try:
+        from services.settings_service import get_settings
+
+        return get_settings()
+    except Exception:
+        return {}
+
+
+def ollama_base_url() -> str:
+    settings = _settings()
+    return str(settings.get("ollama_base_url") or OLLAMA_BASE_URL).rstrip("/")
+
+
+def ollama_generate_url() -> str:
+    return f"{ollama_base_url()}/api/generate"
+
+
+def ollama_num_predict() -> int:
+    settings = _settings()
+    try:
+        return int(settings.get("ollama_num_predict") or OLLAMA_NUM_PREDICT)
+    except (TypeError, ValueError):
+        return OLLAMA_NUM_PREDICT
+
 
 def model_for(role: str, fallback: str) -> str:
-    env_key = f"OLLAMA_{role.upper()}_MODEL"
-    return os.getenv(env_key, os.getenv("OLLAMA_DEFAULT_MODEL", fallback))
+    settings = _settings()
+    normalized_role = role.lower()
+    candidate_roles = [normalized_role]
+    alias = MODEL_ROLE_ALIASES.get(normalized_role)
+    if alias and alias not in candidate_roles:
+        candidate_roles.append(alias)
+
+    for candidate in candidate_roles:
+        setting_key = f"ollama_{candidate}_model"
+        if settings.get(setting_key):
+            return str(settings[setting_key])
+
+    for candidate in candidate_roles:
+        env_key = f"OLLAMA_{candidate.upper()}_MODEL"
+        if os.getenv(env_key):
+            return os.getenv(env_key, fallback)
+
+    if settings.get("ollama_default_model"):
+        return str(settings["ollama_default_model"])
+    return os.getenv("OLLAMA_DEFAULT_MODEL", fallback)
 
 
 def run_model(model: str, prompt: str) -> str:
     selected_model = model
     try:
         response = requests.post(
-            OLLAMA_URL,
+            ollama_generate_url(),
             json={
                 "model": selected_model,
                 "prompt": prompt,
                 "stream": False,
                 "options": {
                     "temperature": 0.2,
-                    "num_predict": OLLAMA_NUM_PREDICT
+                    "num_predict": ollama_num_predict()
                 }
             },
             timeout=OLLAMA_TIMEOUT_SECONDS
@@ -36,7 +103,7 @@ def run_model(model: str, prompt: str) -> str:
     except requests.Timeout as exc:
         return (
             "LOCAL_MODEL_TIMEOUT\n\n"
-            f"Ollama was reached at {OLLAMA_BASE_URL}, but the model did not finish within "
+            f"Ollama was reached at {ollama_base_url()}, but the model did not finish within "
             f"{OLLAMA_TIMEOUT_SECONDS} seconds.\n"
             f"Model: {selected_model}\n"
             f"Error: {exc}\n\n"
@@ -46,7 +113,7 @@ def run_model(model: str, prompt: str) -> str:
     except requests.RequestException as exc:
         return (
             "LOCAL_MODEL_UNAVAILABLE\n\n"
-            f"Ollama could not be reached at {OLLAMA_BASE_URL}.\n"
+            f"Ollama could not be reached at {ollama_base_url()}.\n"
             f"Model: {selected_model}\n"
             f"Error: {exc}\n\n"
             "Start Ollama and install the configured model, then run this task again."
@@ -57,42 +124,59 @@ def run_model(model: str, prompt: str) -> str:
 
 def ollama_health() -> dict:
     try:
-        response = requests.get(f"{OLLAMA_BASE_URL.rstrip('/')}/api/tags", timeout=10)
+        base_url = ollama_base_url()
+        response = requests.get(f"{base_url}/api/tags", timeout=10)
         response.raise_for_status()
         data = response.json()
         return {
             "ok": True,
-            "base_url": OLLAMA_BASE_URL,
+            "base_url": base_url,
             "models": [model["name"] for model in data.get("models", [])]
         }
     except requests.RequestException as exc:
         return {
             "ok": False,
-            "base_url": OLLAMA_BASE_URL,
+            "base_url": ollama_base_url(),
             "error": str(exc)
         }
 
 
 def model_preflight(required_roles: list[str] | None = None) -> dict:
-    roles = required_roles or ["manager", "developer", "reviewer", "security", "testing"]
+    roles = DEFAULT_PREFLIGHT_ROLES if required_roles is None else required_roles
     fallbacks = {
         "manager": "qwen2.5:3b",
         "developer": "qwen2.5-coder:3b",
+        "frontend": "qwen2.5-coder:3b",
+        "backend": "qwen2.5-coder:3b",
+        "database": "qwen2.5-coder:3b",
+        "fullstack": "qwen2.5-coder:3b",
         "reviewer": "qwen2.5:3b",
         "security": "qwen2.5-coder:3b",
         "testing": "qwen2.5-coder:3b",
+        "marketing": "qwen2.5:3b",
+        "support": "qwen2.5:3b",
     }
     required_models = {
         role: model_for(role, fallbacks.get(role, "qwen2.5-coder:3b"))
         for role in roles
     }
 
+    if not required_models:
+        return {
+            "ok": True,
+            "code": "NO_MODEL_WORK",
+            "message": "No model-backed agent work is required.",
+            "health": {},
+            "required_models": {},
+            "missing_models": [],
+        }
+
     health = ollama_health()
     if not health.get("ok"):
         return {
             "ok": False,
             "code": "LOCAL_MODEL_UNAVAILABLE",
-            "message": f"Ollama could not be reached at {OLLAMA_BASE_URL}.",
+            "message": f"Ollama could not be reached at {ollama_base_url()}.",
             "health": health,
             "required_models": required_models,
             "missing_models": sorted(set(required_models.values())),

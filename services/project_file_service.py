@@ -90,3 +90,32 @@ def read_project_file(project_id: int, relative_path: str) -> dict | None:
         "size": path.stat().st_size,
         "modified": path.stat().st_mtime,
     }
+
+
+def write_project_file(project_id: int, relative_path: str, content: str) -> dict | None:
+    root = project_root_for(project_id)
+    if root is None:
+        return None
+    if not root.exists() or not root.is_dir():
+        raise ValueError(f"Project directory does not exist: {root}")
+
+    path = safe_project_path(root, relative_path)
+    if path.exists() and not path.is_file():
+        raise ValueError(f"Path is not a file: {relative_path}")
+    if not is_text_file(path):
+        raise ValueError(f"File is not a supported text file: {relative_path}")
+
+    encoded = content.encode("utf-8")
+    if len(encoded) > MAX_FILE_BYTES:
+        raise ValueError(f"File is too large to save from the editor: {relative_path}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(encoded)
+    return {
+        "project_id": project_id,
+        "project_path": str(root),
+        "path": str(path.relative_to(root)).replace("\\", "/"),
+        "content": content,
+        "size": path.stat().st_size,
+        "modified": path.stat().st_mtime,
+    }

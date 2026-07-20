@@ -3,6 +3,8 @@ import json
 import re
 from pathlib import Path
 
+from services.agent_permissions import validate_agent_file_write
+
 
 DEFAULT_OUTPUT_BASE = "C:/Project"
 
@@ -88,6 +90,13 @@ def extract_generated_files(output: str) -> list[tuple[str, str]]:
     for match in file_block_pattern.finditer(output):
         files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
 
+    info_path_pattern = re.compile(
+        r"```[A-Za-z0-9_+-]*\s+(?:file=|path=)?[\"']?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9][A-Za-z0-9._-]*)[\"']?\s*\r?\n(.*?)```",
+        re.IGNORECASE | re.DOTALL,
+    )
+    for match in info_path_pattern.finditer(output):
+        files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
+
     heading_pattern = re.compile(
         r"^#{2,6}\s*File:\s*(.+?)\s*\r?\n```[^\n]*\r?\n(.*?)```",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
@@ -95,7 +104,37 @@ def extract_generated_files(output: str) -> list[tuple[str, str]]:
     for match in heading_pattern.finditer(output):
         files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
 
-    return files
+    labeled_block_pattern = re.compile(
+        r"(?im)^\s*(?:file|path|filename)\s*:\s*`?([^`\r\n]+?)`?\s*\r?\n```[^\n]*\r?\n(.*?)```",
+        re.DOTALL,
+    )
+    for match in labeled_block_pattern.finditer(output):
+        files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
+
+    markdown_file_heading_pattern = re.compile(
+        r"(?im)^\s*(?:#{1,6}\s*)?`([^`\r\n]+\.[A-Za-z0-9][A-Za-z0-9._-]*)`\s*\r?\n```[^\n]*\r?\n(.*?)```",
+        re.DOTALL,
+    )
+    for match in markdown_file_heading_pattern.finditer(output):
+        files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
+
+    plain_file_heading_pattern = re.compile(
+        r"(?im)^\s*(?:#{1,6}\s*)?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9][A-Za-z0-9._-]*)\s*\r?\n```[^\n]*\r?\n(.*?)```",
+        re.DOTALL,
+    )
+    for match in plain_file_heading_pattern.finditer(output):
+        files.append((match.group(1).strip(), match.group(2).strip() + "\n"))
+
+    unique_files = []
+    seen_paths = set()
+    for relative_path, content in files:
+        normalized = relative_path.strip().replace("\\", "/").lower()
+        if normalized in seen_paths:
+            continue
+        seen_paths.add(normalized)
+        unique_files.append((relative_path, content))
+
+    return unique_files
 
 
 def write_agent_output(
@@ -104,6 +143,7 @@ def write_agent_output(
     agent_name: str,
     output: str,
     output_dir: str | None = None,
+    agent_key: str = "manager",
 ) -> dict:
     """
     Write an agent's output to disk and return the file path.
@@ -127,8 +167,16 @@ def write_agent_output(
     note_path.write_text(header + output, encoding="utf-8")
 
     generated_paths = []
+    skipped_files = []
     for relative_path, content in extract_generated_files(output):
         if is_placeholder_path(relative_path):
+            continue
+        allowed, reason = validate_agent_file_write(agent_key, relative_path)
+        if not allowed:
+            skipped_files.append({
+                "path": relative_path,
+                "reason": reason,
+            })
             continue
         file_path = safe_project_path(base, relative_path)
         file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,4 +187,5 @@ def write_agent_output(
         "project_dir": str(base),
         "note_file": str(note_path),
         "generated_files": generated_paths,
+        "skipped_files": skipped_files,
     }

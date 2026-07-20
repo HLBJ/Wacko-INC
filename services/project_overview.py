@@ -1,12 +1,41 @@
 from pathlib import Path
 
+from sqlalchemy import or_
+
 from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, Job, Milestone, Project, SupportTicket, Task
 from services.architecture_contract import detect_stack_from_path
+from services.approval_routing import reviewer_for_agent, reviewer_label
 from services.file_writer import resolve_output_dir
+from services.project_completeness import audit_project_completeness
 from services.project_quality import audit_python_project
 from services.project_security import scan_project_security
+
+
+AGENT_DELIVERY_STAGE = {
+    "manager": "Plan and scope",
+    "frontend": "Implement specialist lane",
+    "backend": "Implement specialist lane",
+    "database": "Implement specialist lane",
+    "support": "Customer support lane",
+    "security": "Review and harden",
+    "testing": "Validate and regress",
+    "fullstack": "Integrate and accept",
+    "marketing": "Go-to-market lane",
+}
+
+AGENT_RUN_PHASE = {
+    "manager": 0,
+    "frontend": 10,
+    "backend": 10,
+    "database": 10,
+    "support": 15,
+    "security": 20,
+    "testing": 20,
+    "fullstack": 30,
+    "marketing": 40,
+}
 
 
 def _project_path(project: Project) -> str:
@@ -49,6 +78,7 @@ def recommended_next_action(overview: dict) -> dict:
     task_counts = overview.get("task_counts") or {}
     latest_build = overview.get("latest_build") or {}
     quality = overview.get("quality") or {}
+    completeness = overview.get("completeness") or {}
     security = overview.get("security") or {}
     support_counts = overview.get("support_counts") or {}
 
@@ -113,11 +143,11 @@ def recommended_next_action(overview: dict) -> dict:
         item for item in security.get("findings", [])
         if item.get("severity") in {"CRITICAL", "HIGH"}
     ]
-    if quality.get("status") != "PASS" or high_security:
+    if quality.get("status") != "PASS" or completeness.get("status") == "FAIL" or high_security:
         return {
             "workflow": "build_until_pass",
-            "label": "Repair quality/security findings",
-            "reason": "Quality or high-risk security findings remain.",
+            "label": "Repair quality/completeness/security findings",
+            "reason": "Quality, completeness, or high-risk security findings remain.",
             "can_run": True,
         }
 
@@ -146,6 +176,263 @@ def recommended_next_action(overview: dict) -> dict:
     }
 
 
+def readiness_score(overview: dict) -> dict:
+    latest_build = overview.get("latest_build") or {}
+    task_counts = overview.get("task_counts") or {}
+    specialist_split = overview.get("specialist_split") or {}
+    quality = overview.get("quality") or {}
+    completeness = overview.get("completeness") or {}
+    security = overview.get("security") or {}
+    support_counts = overview.get("support_counts") or {}
+
+    checks = []
+
+    def add_check(key: str, label: str, passed: bool, weight: int, detail: str = ""):
+        checks.append({
+            "key": key,
+            "label": label,
+            "status": "PASS" if passed else "WARN",
+            "weight": weight,
+            "deduction": 0 if passed else weight,
+            "detail": detail,
+        })
+
+    add_check("project_files", "Project files exist", bool(overview.get("project_exists")), 15)
+    add_check("architecture", "Architecture contract ready", bool(overview.get("architecture_ready")), 8)
+    add_check("blueprint", "System blueprint ready", bool(overview.get("blueprint_ready")), 8)
+    add_check("roadmap", "Roadmap exists", bool(overview.get("milestone_total")), 8)
+    add_check(
+        "specialist_split",
+        "Specialist lanes are balanced",
+        bool(specialist_split.get("software_split_ready")),
+        8,
+        "Core implementation, security, testing, and integration lanes are assigned.",
+    )
+
+    unfinished = sum(
+        count for status, count in task_counts.items()
+        if status in {"BACKLOG", "NEEDS_CHANGES", "FAILED"}
+    )
+    checks.append({
+        "key": "tasks",
+        "label": "Agent tasks complete",
+        "status": "PASS" if unfinished == 0 else "WARN",
+        "weight": 14,
+        "deduction": min(14, unfinished * 3),
+        "detail": f"{unfinished} unfinished task(s).",
+    })
+
+    phase_blockers = specialist_split.get("phase_blockers") or []
+    checks.append({
+        "key": "phase_gates",
+        "label": "No phase gate blockers",
+        "status": "PASS" if not phase_blockers else "WARN",
+        "weight": 12,
+        "deduction": min(12, len(phase_blockers) * 6),
+        "detail": f"{len(phase_blockers)} phase blocker(s).",
+    })
+
+    add_check(
+        "build",
+        "Latest build passed",
+        latest_build.get("status") == "PASSED",
+        12,
+        f"Latest build: {latest_build.get('status') or 'NONE'}.",
+    )
+    add_check("quality", "Quality review passed", quality.get("status") == "PASS", 6)
+    add_check("completeness", "Completeness review passed", completeness.get("status") == "PASS", 6)
+
+    high_security = [
+        item for item in security.get("findings", [])
+        if item.get("severity") in {"CRITICAL", "HIGH"}
+    ]
+    checks.append({
+        "key": "security",
+        "label": "No high-risk security findings",
+        "status": "PASS" if not high_security and security.get("status") != "ERROR" else "WARN",
+        "weight": 10,
+        "deduction": min(10, len(high_security) * 5) if security.get("status") != "ERROR" else 10,
+        "detail": f"{len(high_security)} high-risk finding(s).",
+    })
+
+    pending_approvals = int(overview.get("pending_approvals") or 0)
+    checks.append({
+        "key": "approvals",
+        "label": "CEO approvals resolved",
+        "status": "PASS" if pending_approvals == 0 else "WARN",
+        "weight": 6,
+        "deduction": min(6, pending_approvals * 3),
+        "detail": f"{pending_approvals} pending approval(s).",
+    })
+
+    open_support = sum(
+        count for status, count in support_counts.items()
+        if status not in {"CLOSED"}
+    )
+    checks.append({
+        "key": "support",
+        "label": "Support queue clear",
+        "status": "PASS" if open_support == 0 else "WARN",
+        "weight": 5,
+        "deduction": min(5, open_support * 2),
+        "detail": f"{open_support} open support ticket(s).",
+    })
+
+    score = max(0, min(100, 100 - sum(item["deduction"] for item in checks)))
+    if score >= 90:
+        label = "Launch ready"
+    elif score >= 75:
+        label = "Nearly ready"
+    elif score >= 55:
+        label = "In progress"
+    else:
+        label = "At risk"
+
+    top_gaps = [
+        item for item in sorted(checks, key=lambda check: check["deduction"], reverse=True)
+        if item["deduction"] > 0
+    ][:3]
+    strengths = [item for item in checks if item["deduction"] == 0][:4]
+
+    return {
+        "score": score,
+        "label": label,
+        "top_gaps": top_gaps,
+        "strengths": strengths,
+        "checks": checks,
+    }
+
+
+def operating_plan(overview: dict) -> list[dict]:
+    latest_job = overview.get("latest_job") or {}
+    if latest_job.get("status") in {"PENDING", "RUNNING"}:
+        return [{
+            "step": 1,
+            "label": "Wait for current job",
+            "workflow": "wait",
+            "can_run": False,
+            "reason": f"{latest_job.get('title') or 'A job'} is still {latest_job.get('status')}.",
+            "source_gap": "active_job",
+        }]
+
+    readiness = overview.get("readiness") or {}
+    gaps = readiness.get("top_gaps") or []
+    step_map = {
+        "project_files": {
+            "label": "Create project files",
+            "workflow": "run_agents",
+            "can_run": True,
+            "reason": "Run the specialist team so implementation agents create the initial project files.",
+        },
+        "architecture": {
+            "label": "Create architecture contract",
+            "workflow": "refresh_architecture",
+            "can_run": True,
+            "reason": "Generate the shared architecture contract before more coordinated agent edits.",
+        },
+        "blueprint": {
+            "label": "Create system blueprint",
+            "workflow": "refresh_blueprint",
+            "can_run": True,
+            "reason": "Generate the product system blueprint so agents share the same domain model.",
+        },
+        "roadmap": {
+            "label": "Create roadmap",
+            "workflow": "refresh_roadmap",
+            "can_run": True,
+            "reason": "Create milestones and assign tasks before release management.",
+        },
+        "specialist_split": {
+            "label": "Add missing specialist lanes",
+            "workflow": "manual",
+            "can_run": False,
+            "reason": "Add missing frontend, backend, database, security, testing, or fullstack tasks before running the team.",
+        },
+        "tasks": {
+            "label": "Run unfinished agent tasks",
+            "workflow": "run_agents",
+            "can_run": True,
+            "reason": "Run the senior specialist team against unfinished work.",
+        },
+        "phase_gates": {
+            "label": "Clear phase gate blockers",
+            "workflow": "run_agents",
+            "can_run": True,
+            "reason": "Re-run blocked or needs-changes specialist tasks before later lanes proceed.",
+        },
+        "build": {
+            "label": "Build and repair",
+            "workflow": "build_until_pass",
+            "can_run": True,
+            "reason": "Run the build/test repair loop until the project passes.",
+        },
+        "quality": {
+            "label": "Repair quality findings",
+            "workflow": "build_until_pass",
+            "can_run": True,
+            "reason": "Use the repair loop to address quality findings and rerun checks.",
+        },
+        "completeness": {
+            "label": "Repair completeness gaps",
+            "workflow": "build_until_pass",
+            "can_run": True,
+            "reason": "Use the repair loop to add missing project pieces and validation.",
+        },
+        "security": {
+            "label": "Repair security findings",
+            "workflow": "build_until_pass",
+            "can_run": True,
+            "reason": "Use the repair loop to address high-risk security findings.",
+        },
+        "approvals": {
+            "label": "Review CEO approvals",
+            "workflow": "release_check",
+            "can_run": True,
+            "reason": "Open the release packet so CEO-level approvals and blockers are visible.",
+        },
+        "support": {
+            "label": "Review support queue",
+            "workflow": "release_check",
+            "can_run": True,
+            "reason": "Check release readiness with open customer support work called out.",
+        },
+    }
+
+    plan = []
+    used = set()
+    for gap in gaps:
+        key = gap.get("key")
+        template = step_map.get(key)
+        if not template:
+            continue
+        workflow_key = (template["workflow"], template["label"])
+        if workflow_key in used:
+            continue
+        used.add(workflow_key)
+        plan.append({
+            "step": len(plan) + 1,
+            "label": template["label"],
+            "workflow": template["workflow"],
+            "can_run": template["can_run"],
+            "reason": template["reason"],
+            "source_gap": key,
+            "deduction": gap.get("deduction", 0),
+        })
+
+    if not plan:
+        plan.append({
+            "step": 1,
+            "label": "Run release readiness check",
+            "workflow": "release_check",
+            "can_run": True,
+            "reason": "No readiness gaps are detected; prepare the CEO release packet.",
+            "source_gap": "ready",
+            "deduction": 0,
+        })
+
+    return plan[:4]
+
+
 def _agent_workload(tasks: list[Task], latest_runs: dict[str, AgentRun]) -> list[dict]:
     workload = []
     for key, profile in AGENT_PROFILES.items():
@@ -159,7 +446,12 @@ def _agent_workload(tasks: list[Task], latest_runs: dict[str, AgentRun]) -> list
         workload.append({
             "agent": key,
             "name": profile["name"],
+            "title": profile.get("title", profile["name"]),
+            "years_experience": profile.get("years_experience", 20),
             "description": profile["description"],
+            "task_focus": profile.get("task_focus", profile["description"]),
+            "reports_to": reviewer_label(reviewer_for_agent(key)),
+            "delivery_stage": AGENT_DELIVERY_STAGE.get(key, "Specialist lane"),
             "task_counts": counts,
             "task_total": len(assigned),
             "latest_task": {
@@ -167,6 +459,7 @@ def _agent_workload(tasks: list[Task], latest_runs: dict[str, AgentRun]) -> list
                 "title": latest_task[0].title,
                 "status": latest_task[0].status,
                 "priority": latest_task[0].priority,
+                "acceptance_criteria": latest_task[0].acceptance_criteria,
             } if latest_task else None,
             "latest_run": {
                 "id": latest_run.id,
@@ -176,6 +469,58 @@ def _agent_workload(tasks: list[Task], latest_runs: dict[str, AgentRun]) -> list
             } if latest_run else None,
         })
     return workload
+
+
+def _specialist_split(tasks: list[Task]) -> dict:
+    assigned_agents = sorted({task.assigned_agent for task in tasks})
+    software_agents = {"frontend", "backend", "database", "fullstack", "security", "testing"}
+    present_software_agents = sorted(set(assigned_agents) & software_agents)
+    missing_core_agents = [
+        agent for agent in ("fullstack", "security", "testing")
+        if agent not in assigned_agents
+    ]
+    implementation_present = bool(set(assigned_agents) & {"frontend", "backend", "database"})
+    software_split_ready = implementation_present and not missing_core_agents
+    runnable_tasks = [
+        task for task in tasks
+        if task.status in {"BACKLOG", "NEEDS_CHANGES", "FAILED"}
+    ]
+    blocker_tasks = [
+        task for task in runnable_tasks
+        if task.status in {"NEEDS_CHANGES", "FAILED"}
+    ]
+    blocked_agents = set()
+    blocking_phases = sorted({AGENT_RUN_PHASE.get(task.assigned_agent, 50) for task in blocker_tasks})
+    if blocking_phases:
+        earliest_blocking_phase = blocking_phases[0]
+        blocked_agents = {
+            task.assigned_agent for task in runnable_tasks
+            if AGENT_RUN_PHASE.get(task.assigned_agent, 50) > earliest_blocking_phase
+        }
+
+    return {
+        "assigned_agents": assigned_agents,
+        "assigned_agent_count": len(assigned_agents),
+        "software_agents": present_software_agents,
+        "software_agent_count": len(present_software_agents),
+        "implementation_present": implementation_present,
+        "missing_core_agents": missing_core_agents,
+        "software_split_ready": software_split_ready,
+        "phase_blockers": [
+            {
+                "task_id": task.id,
+                "title": task.title,
+                "agent": task.assigned_agent,
+                "status": task.status,
+                "phase": AGENT_RUN_PHASE.get(task.assigned_agent, 50),
+            }
+            for task in blocker_tasks
+        ],
+        "blocked_agents": sorted(
+            blocked_agents,
+            key=lambda key: (AGENT_RUN_PHASE.get(key, 50), list(AGENT_PROFILES.keys()).index(key)),
+        ),
+    }
 
 
 def project_overview(project_id: int, ignore_job_id: int | None = None) -> dict | None:
@@ -204,7 +549,11 @@ def project_overview(project_id: int, ignore_job_id: int | None = None) -> dict 
         pending_approvals = (
             db.query(Approval)
             .join(Task, Approval.task_id == Task.id)
-            .filter(Task.project_id == project_id, Approval.status == "PENDING")
+            .filter(
+                Task.project_id == project_id,
+                Approval.status == "PENDING",
+                or_(Approval.assigned_reviewer == "ceo", Approval.assigned_reviewer.is_(None)),
+            )
             .count()
         )
         latest_build = (
@@ -256,6 +605,7 @@ def project_overview(project_id: int, ignore_job_id: int | None = None) -> dict 
             "latest_build": _build_summary(latest_build),
             "latest_job": _job_summary(latest_job),
             "agent_workload": _agent_workload(tasks, latest_runs),
+            "specialist_split": _specialist_split(tasks),
             "support_counts": support_counts,
             "support_total": sum(support_counts.values()),
             "milestone_counts": milestone_counts,
@@ -280,10 +630,17 @@ def project_overview(project_id: int, ignore_job_id: int | None = None) -> dict 
         summary["quality"] = {"status": "ERROR", "findings": [{"severity": "HIGH", "file": "", "message": str(exc)}]}
 
     try:
+        summary["completeness"] = audit_project_completeness(project_id)
+    except Exception as exc:
+        summary["completeness"] = {"status": "ERROR", "findings": [{"severity": "HIGH", "file": "", "message": str(exc)}]}
+
+    try:
         summary["security"] = scan_project_security(project_id)
     except Exception as exc:
         summary["security"] = {"status": "ERROR", "findings": [{"severity": "HIGH", "file": "", "message": str(exc)}]}
 
+    summary["readiness"] = readiness_score(summary)
+    summary["operating_plan"] = operating_plan(summary)
     summary["recommended_next_action"] = recommended_next_action(summary)
 
     return summary

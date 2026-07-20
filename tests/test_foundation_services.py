@@ -1,0 +1,1462 @@
+import os
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import warnings
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+warnings.filterwarnings(
+    "ignore",
+    message="The default datetime adapter is deprecated.*",
+    category=DeprecationWarning,
+)
+
+test_db = Path(__file__).with_name("test_aicompany.db")
+if test_db.exists():
+    test_db.unlink()
+os.environ["DATABASE_URL"] = f"sqlite:///{test_db.as_posix()}"
+
+from database.schema import ensure_schema
+from database.db import SessionLocal, engine
+from database.models import AgentRun, Approval, BuildRun, Milestone, Project, SupportTicket, Task
+from services.agent_permissions import validate_agent_file_write
+from services.backup_service import create_backup, restore_backup
+from services.file_writer import extract_generated_files, write_agent_output
+from services.opportunity_service import create_opportunity, list_opportunities, score_opportunity
+from services.project_completeness import audit_project_completeness, validate_task_file_output
+from services.project_file_service import read_project_file, write_project_file
+from services.project_service import ProjectService
+from services.settings_service import get_settings, update_settings
+from services.task_service import TaskService
+
+
+class FoundationServiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ensure_schema()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_settings_round_trip(self):
+        settings = update_settings({
+            "output_base_dir": "C:/Project",
+            "max_fix_attempts": 5,
+            "max_concurrent_jobs": 2,
+            "email_dry_run": False,
+            "ollama_base_url": "http://127.0.0.1:11434",
+            "ollama_manager_model": "qwen2.5:3b",
+            "ollama_num_predict": 2048,
+            "unsupported_key": "ignored",
+        })
+
+        self.assertEqual(settings["max_fix_attempts"], 5)
+        self.assertEqual(settings["max_concurrent_jobs"], 2)
+        self.assertFalse(settings["email_dry_run"])
+        self.assertEqual(settings["ollama_manager_model"], "qwen2.5:3b")
+        self.assertEqual(settings["ollama_num_predict"], 2048)
+        self.assertNotIn("unsupported_key", settings)
+        self.assertEqual(get_settings()["output_base_dir"], "C:/Project")
+
+    def test_model_for_reads_saved_settings(self):
+        update_settings({
+            "ollama_default_model": "qwen2.5:3b",
+            "ollama_developer_model": "qwen2.5-coder:3b",
+        })
+
+        from llm import model_for
+
+        self.assertEqual(model_for("developer", "fallback-model"), "qwen2.5-coder:3b")
+        self.assertEqual(model_for("frontend", "fallback-model"), "qwen2.5-coder:3b")
+        self.assertEqual(model_for("backend", "fallback-model"), "qwen2.5-coder:3b")
+        self.assertEqual(model_for("database", "fallback-model"), "qwen2.5-coder:3b")
+        self.assertEqual(model_for("fullstack", "fallback-model"), "qwen2.5-coder:3b")
+        self.assertEqual(model_for("unknown", "fallback-model"), "qwen2.5:3b")
+
+    def test_ai_gateway_health_exposes_specialist_models(self):
+        update_settings({
+            "ollama_default_model": "qwen2.5:3b",
+            "ollama_developer_model": "qwen2.5-coder:3b",
+            "ollama_security_model": "qwen2.5-coder:3b",
+            "ollama_testing_model": "qwen2.5-coder:3b",
+        })
+
+        with patch("services.ai_gateway.ollama_health", return_value={"ok": True, "models": []}):
+            from services.ai_gateway import gateway_health
+
+            health = gateway_health()
+
+        self.assertEqual(health["models"]["fullstack"], "qwen2.5-coder:3b")
+        self.assertEqual(health["models"]["frontend"], "qwen2.5-coder:3b")
+        self.assertEqual(health["models"]["backend"], "qwen2.5-coder:3b")
+        self.assertEqual(health["models"]["database"], "qwen2.5-coder:3b")
+        self.assertEqual(health["models"]["security"], "qwen2.5-coder:3b")
+        self.assertEqual(health["models"]["testing"], "qwen2.5-coder:3b")
+
+    def test_model_preflight_reports_full_specialist_roster_with_deduped_models(self):
+        update_settings({
+            "ollama_default_model": "qwen2.5:3b",
+            "ollama_manager_model": "qwen2.5:3b",
+            "ollama_developer_model": "qwen2.5-coder:3b",
+            "ollama_reviewer_model": "qwen2.5:3b",
+            "ollama_security_model": "qwen2.5-coder:3b",
+            "ollama_testing_model": "qwen2.5-coder:3b",
+        })
+
+        with patch("llm.ollama_health", return_value={"ok": True, "models": ["qwen2.5:3b", "qwen2.5-coder:3b"]}):
+            from llm import model_preflight
+
+            preflight = model_preflight()
+
+        self.assertTrue(preflight["ok"])
+        for role in ("frontend", "backend", "database", "fullstack", "marketing", "support"):
+            self.assertIn(role, preflight["required_models"])
+        self.assertEqual(preflight["required_models"]["fullstack"], "qwen2.5-coder:3b")
+        self.assertEqual(preflight["required_models"]["marketing"], "qwen2.5:3b")
+        self.assertEqual(preflight["missing_models"], [])
+
+    def test_model_preflight_empty_roles_requires_no_ollama(self):
+        from llm import model_preflight
+
+        with patch("llm.ollama_health") as health:
+            preflight = model_preflight([])
+
+        health.assert_not_called()
+        self.assertTrue(preflight["ok"])
+        self.assertEqual(preflight["code"], "NO_MODEL_WORK")
+        self.assertEqual(preflight["required_models"], {})
+        self.assertEqual(preflight["missing_models"], [])
+
+    def test_opportunity_scoring_and_persistence(self):
+        score = score_opportunity(
+            "Customer support dashboard",
+            "Small companies need a central workflow to track customer support tickets, replies, reporting, and follow-up work without paying for a large SaaS product.",
+            "Small service companies",
+            "A local-first support portal with reports and automation.",
+        )
+
+        self.assertGreaterEqual(score["score"], 75)
+        self.assertEqual(score["recommendation"], "VALIDATE_NOW")
+
+        item = create_opportunity(
+            "Customer support dashboard",
+            "Small companies need a central workflow to track customer support tickets, replies, reporting, and follow-up work without paying for a large SaaS product.",
+            "Small service companies",
+            "A local-first support portal with reports and automation.",
+        )
+
+        opportunities = list_opportunities()
+        self.assertIn(item.id, {opportunity.id for opportunity in opportunities})
+
+    def test_agent_file_permissions_block_dangerous_paths(self):
+        self.assertEqual(validate_agent_file_write("frontend", "src/App.vue")[0], True)
+        self.assertEqual(validate_agent_file_write("frontend", ".env")[0], False)
+        self.assertEqual(validate_agent_file_write("backend", "../outside.py")[0], False)
+        self.assertEqual(validate_agent_file_write("support", "app/main.py")[0], False)
+        self.assertEqual(validate_agent_file_write("support", "docs/known-issue.md")[0], True)
+
+    def test_agent_output_writer_skips_disallowed_files(self):
+        output = """
+{"files": [
+  {"path": "docs/reply.md", "content": "Support response"},
+  {"path": "app/main.py", "content": "print('nope')"},
+  {"path": ".env", "content": "SECRET=value"}
+]}
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = write_agent_output(
+                "Permission Test",
+                "Draft support reply",
+                "Support Agent",
+                output,
+                output_dir=temp_dir,
+                agent_key="support",
+            )
+
+            self.assertEqual(len(result["generated_files"]), 1)
+            self.assertTrue((Path(temp_dir) / "docs" / "reply.md").exists())
+            self.assertFalse((Path(temp_dir) / "app" / "main.py").exists())
+            self.assertFalse((Path(temp_dir) / ".env").exists())
+            self.assertEqual(len(result["skipped_files"]), 2)
+
+    def test_agent_output_parser_accepts_common_markdown_file_formats(self):
+        output = """
+Here are the changed files.
+
+File: app/main.py
+```python
+print("hello")
+```
+
+path: tests/test_main.py
+```python
+def test_ok():
+    assert True
+```
+
+### `README.md`
+```markdown
+# Project
+```
+
+src/App.vue
+```vue
+<template><main>Ready</main></template>
+```
+
+```python tools/check_health.py
+print("ok")
+```
+"""
+        files = extract_generated_files(output)
+        paths = [path for path, _content in files]
+
+        self.assertEqual(
+            set(paths),
+            {"tools/check_health.py", "app/main.py", "tests/test_main.py", "README.md", "src/App.vue"},
+        )
+
+    def test_agent_output_writer_writes_markdown_file_blocks(self):
+        output = """
+File: app/main.py
+```python
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+```
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = write_agent_output(
+                "Markdown Parser Test",
+                "Build backend API",
+                "Backend Agent",
+                output,
+                output_dir=temp_dir,
+                agent_key="backend",
+            )
+
+            self.assertEqual(len(result["generated_files"]), 1)
+            self.assertTrue((Path(temp_dir) / "app" / "main.py").exists())
+
+    def test_project_handoffs_preserve_validation_steps(self):
+        from services.project_memory import append_handoff, read_recent_handoffs, update_project_memory
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = json.dumps({
+                "summary": "Added customer API endpoint.",
+                "files": [{"path": "app/main.py", "content": "print('ok')"}],
+                "assumptions": ["SQLite remains acceptable for local use."],
+                "risks": ["Authentication is not wired yet."],
+                "validation_steps": ["python -m pytest tests/test_api.py"],
+            })
+
+            entry = append_handoff(
+                temp_dir,
+                "Build customer API",
+                "Backend Agent",
+                output,
+                generated_files=["app/main.py"],
+            )
+            memory_file = update_project_memory(
+                temp_dir,
+                "Handoff Test",
+                "Build customer API",
+                "Backend Agent",
+                output,
+                generated_files=["app/main.py"],
+            )
+            recent = read_recent_handoffs(temp_dir)
+            memory = Path(memory_file).read_text(encoding="utf-8")
+
+        self.assertEqual(entry["validation_steps"], ["python -m pytest tests/test_api.py"])
+        self.assertIn("Validated: python -m pytest tests/test_api.py", recent)
+        self.assertIn("Validation: python -m pytest tests/test_api.py", memory)
+
+    def test_runtime_smoke_test_shape(self):
+        with patch("services.runtime_health.ollama_health", return_value={"ok": True, "base_url": "http://127.0.0.1:11434", "models": ["qwen2.5:3b"]}), \
+             patch("services.runtime_health.model_preflight", return_value={"ok": True, "message": "ready", "missing_models": []}), \
+             patch("services.runtime_health.gateway_health", return_value={"ok": True, "provider": "ollama"}):
+            from services.runtime_health import smoke_test
+
+            result = smoke_test()
+
+        self.assertTrue(result["ok"])
+        names = {item["name"] for item in result["checks"]}
+        self.assertIn("API responds", names)
+        self.assertIn("Database reachable and migrated", names)
+        self.assertIn("support cannot write backend code", names)
+        self.assertIn("all agents are senior specialists with more than 20 years of experience", names)
+        self.assertIn("engineering reports to Senior Fullstack Engineer", names)
+        self.assertIn("Fullstack and Marketing report to Manager", names)
+        self.assertIn("Manager reports CEO approvals", names)
+
+    def test_runtime_logs_shape(self):
+        from services.runtime_health import runtime_logs
+
+        result = runtime_logs()
+
+        self.assertIn("startup_log", result)
+        self.assertIn("exists", result)
+        self.assertIn("content", result)
+        self.assertIn("truncated", result)
+
+    def test_task_file_output_validation_requires_real_files_for_implementation(self):
+        result = validate_task_file_output(
+            "Build backend API",
+            "Create endpoints and update project files.",
+            "backend",
+            [],
+        )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["requires_files"])
+
+        planning = validate_task_file_output(
+            "Create product brief",
+            "Document scope and assumptions.",
+            "manager",
+            [],
+        )
+        self.assertTrue(planning["ok"])
+        self.assertFalse(planning["requires_files"])
+
+    def test_review_and_strategy_tasks_do_not_require_file_output(self):
+        strategy = validate_task_file_output(
+            "Create test strategy",
+            "Review current project risks and describe the recommended testing approach.",
+            "testing",
+            [],
+        )
+        self.assertTrue(strategy["ok"])
+        self.assertFalse(strategy["requires_files"])
+
+        security = validate_task_file_output(
+            "Review security and privacy risks",
+            "Analyze likely security risks and privacy concerns.",
+            "security",
+            [],
+        )
+        self.assertTrue(security["ok"])
+        self.assertFalse(security["requires_files"])
+
+        fix = validate_task_file_output(
+            "Fix failing build/test run",
+            "Update tests or source files so the build passes.",
+            "testing",
+            [],
+        )
+        self.assertFalse(fix["ok"])
+        self.assertTrue(fix["requires_files"])
+
+    def test_acceptance_criteria_influence_task_file_validation(self):
+        needs_files = validate_task_file_output(
+            "Backend change",
+            "Improve customer records.",
+            "backend",
+            [],
+            acceptance_criteria="- Real project files are created or updated using relative paths.",
+        )
+        self.assertFalse(needs_files["ok"])
+        self.assertTrue(needs_files["requires_files"])
+
+        missing_tests = validate_task_file_output(
+            "Build backend API",
+            "Create API routes.",
+            "backend",
+            ["app/main.py", "app/service.py"],
+            acceptance_criteria="- Unit tests are added for the API route.",
+        )
+        self.assertFalse(missing_tests["ok"])
+        self.assertIn("require tests", missing_tests["message"])
+
+        with_tests = validate_task_file_output(
+            "Build backend API",
+            "Create API routes.",
+            "backend",
+            ["app/main.py", "tests/test_api.py"],
+            acceptance_criteria="- Unit tests are added for the API route.",
+        )
+        self.assertTrue(with_tests["ok"])
+
+    def test_feature_validation_rejects_single_file_placeholder_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "src" / "App.vue"
+            path.parent.mkdir()
+            path.write_text("<template><h1>Placeholder dashboard</h1></template>\n", encoding="utf-8")
+
+            result = validate_task_file_output(
+                "Build dashboard",
+                "Create the customer dashboard UI.",
+                "frontend",
+                [str(path)],
+                project_path=temp_dir,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertIn("placeholder", result["message"].lower())
+
+    def test_focused_fix_allows_single_real_file_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "src" / "utils.py"
+            path.parent.mkdir()
+            path.write_text(
+                "def format_ticket_title(value):\n"
+                "    cleaned = ' '.join(str(value).strip().split())\n"
+                "    return cleaned[:80] if cleaned else 'Untitled ticket'\n",
+                encoding="utf-8",
+            )
+
+            result = validate_task_file_output(
+                "Fix ticket title formatting bug",
+                "Fix a bug in the existing formatter.",
+                "backend",
+                [str(path)],
+                project_path=temp_dir,
+            )
+
+        self.assertTrue(result["ok"])
+
+    def test_project_completeness_detects_placeholder_vue_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "package.json").write_text('{"scripts":{"build":"vite build"}}\n', encoding="utf-8")
+            (root / "index.html").write_text('<div id="app"></div>\n', encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src" / "main.js").write_text("import './App.vue'\n", encoding="utf-8")
+            (root / "src" / "App.vue").write_text("<template><h1>Placeholder</h1></template>\n", encoding="utf-8")
+
+            result = audit_project_completeness(0, project_path=temp_dir, stack="vue")
+
+        self.assertEqual(result["status"], "FAIL")
+        self.assertTrue(any("Only" in item["message"] for item in result["findings"]))
+
+    def test_project_file_editor_round_trip_and_path_safety(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(
+                    name="Editor Test",
+                    description="",
+                    project_path=temp_dir,
+                    status="ACTIVE",
+                )
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+            finally:
+                db.close()
+
+            saved = write_project_file(project_id, "src/example.py", "print('hello')\n")
+            loaded = read_project_file(project_id, "src/example.py")
+
+            self.assertEqual(saved["path"], "src/example.py")
+            self.assertEqual(loaded["content"], "print('hello')\n")
+            self.assertTrue((Path(temp_dir) / "src" / "example.py").exists())
+
+            with self.assertRaises(ValueError):
+                write_project_file(project_id, "../outside.py", "print('nope')\n")
+
+    def test_ceo_report_includes_release_decision_and_phase_gate(self):
+        overview = {
+            "project": {
+                "id": 123,
+                "name": "Release Packet",
+                "project_path": "C:/Project/Release Packet",
+            },
+            "project_exists": True,
+            "architecture_ready": True,
+            "blueprint_ready": True,
+            "milestone_total": 1,
+            "stack": "fastapi",
+            "latest_build": {"status": "PASSED"},
+            "quality": {"status": "PASS", "findings": []},
+            "completeness": {"status": "PASS", "findings": []},
+            "security": {"status": "PASS", "findings": []},
+            "pending_approvals": 0,
+            "support_counts": {},
+            "task_counts": {"NEEDS_CHANGES": 1, "BACKLOG": 2},
+            "milestone_counts": {"PLANNED": 1},
+            "recommended_next_action": {
+                "label": "Run unfinished agent tasks",
+                "reason": "Backend work needs correction.",
+            },
+            "specialist_split": {
+                "phase_blockers": [
+                    {
+                        "task_id": 1,
+                        "title": "Fix backend API",
+                        "agent": "backend",
+                        "status": "NEEDS_CHANGES",
+                        "phase": 10,
+                    }
+                ],
+                "blocked_agents": ["security", "testing", "fullstack"],
+            },
+            "agent_workload": [
+                {
+                    "agent": "backend",
+                    "name": "Backend Agent",
+                    "title": "Principal Backend Architect",
+                    "task_total": 1,
+                    "latest_task": {
+                        "title": "Fix backend API",
+                        "status": "NEEDS_CHANGES",
+                        "acceptance_criteria": "- API returns expected response.",
+                    },
+                },
+                {
+                    "agent": "security",
+                    "name": "Security Agent",
+                    "title": "Principal Security Engineer",
+                    "task_total": 1,
+                    "latest_task": {"title": "Review security", "status": "BACKLOG"},
+                },
+            ],
+        }
+
+        with patch("services.project_report.project_overview", return_value=overview):
+            from services.project_report import build_ceo_report
+
+            report = build_ceo_report(123)
+
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["decision"], "BLOCKED")
+        self.assertIn("phase gate blocker", report["blockers"][0])
+        self.assertIn("## Release Decision", report["report"])
+        self.assertIn("## Phase Gate", report["report"])
+        self.assertIn("Principal Backend Architect: NEEDS_CHANGES - Fix backend API", report["report"])
+        self.assertIn("Acceptance Criteria Snapshot", report["report"])
+        self.assertIn("API returns expected response", report["report"])
+
+    def test_release_check_workflow_uses_ceo_report_decision(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = ProjectService.create_project("Release Workflow", "", temp_dir)
+            report = {
+                "project_id": project.id,
+                "project_name": project.name,
+                "ready": False,
+                "decision": "BLOCKED",
+                "blockers": ["1 phase gate blocker(s) prevent later specialist lanes."],
+                "report": "# CEO Project Report\n\n## Release Decision\n- Decision: BLOCKED\n",
+                "project_path": temp_dir,
+                "overview": {"specialist_split": {"phase_blockers": [{"agent": "backend"}]}},
+            }
+
+            with patch("api.main.build_ceo_report", return_value=report):
+                from api.main import project_workflow
+                from api.schemas import ProjectWorkflowCreate
+
+                result = project_workflow(
+                    project.id,
+                    ProjectWorkflowCreate(workflow="release_check"),
+                    None,
+                )
+
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["decision"], "BLOCKED")
+        self.assertEqual(result["blockers"], report["blockers"])
+        self.assertIn("Release Decision", result["report"])
+        self.assertEqual(result["overview"]["specialist_split"]["phase_blockers"][0]["agent"], "backend")
+
+    def test_company_digest_includes_portfolio_readiness_and_next_steps(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ready_project = ProjectService.create_project("Ready Portfolio", "", str(Path(temp_dir) / "ready"))
+            blocked_project = ProjectService.create_project("Blocked Portfolio", "", str(Path(temp_dir) / "blocked"))
+            reports = {
+                ready_project.id: {
+                    "project_id": ready_project.id,
+                    "project_name": ready_project.name,
+                    "ready": True,
+                    "decision": "READY",
+                    "blockers": [],
+                    "overview": {
+                        "readiness": {"score": 96, "label": "Launch ready"},
+                        "recommended_next_action": {"label": "Run release readiness check"},
+                        "operating_plan": [
+                            {
+                                "step": 1,
+                                "label": "Run release readiness check",
+                                "workflow": "release_check",
+                                "can_run": True,
+                                "reason": "Prepare the CEO release packet.",
+                                "source_gap": "ready",
+                            }
+                        ],
+                    },
+                },
+                blocked_project.id: {
+                    "project_id": blocked_project.id,
+                    "project_name": blocked_project.name,
+                    "ready": False,
+                    "decision": "BLOCKED",
+                    "blockers": ["Latest build/test run has not passed."],
+                    "overview": {
+                        "readiness": {"score": 60, "label": "In progress"},
+                        "recommended_next_action": {"label": "Build and repair"},
+                        "operating_plan": [
+                            {
+                                "step": 1,
+                                "label": "Build and repair",
+                                "workflow": "build_until_pass",
+                                "can_run": True,
+                                "reason": "Run the build/test repair loop until the project passes.",
+                                "source_gap": "build",
+                            }
+                        ],
+                    },
+                },
+            }
+
+            with patch("services.company_report.build_ceo_report", side_effect=lambda project_id: reports.get(project_id)), \
+                 patch("services.company_report.finance_summary", return_value={"currency": "ZAR", "revenue": 0, "expenses": 0, "profit": 0}), \
+                 patch("services.company_report.metric_summary", return_value={"entry_count": 0}):
+                from services.company_report import build_company_digest
+
+                digest = build_company_digest()
+
+        self.assertEqual(digest["ready_projects"], 1)
+        self.assertEqual(digest["blocked_projects"], 1)
+        self.assertEqual(digest["average_readiness"], 78)
+        self.assertIn("1/2 project(s) ready", digest["summary"])
+        self.assertEqual(digest["project_health"][0]["project_name"], "Blocked Portfolio")
+        self.assertEqual(digest["project_health"][0]["readiness_score"], 60)
+        self.assertEqual(digest["portfolio_next_steps"][0]["workflow"], "build_until_pass")
+        self.assertIn("## Portfolio Operating Plan", digest["report"])
+        self.assertIn("Blocked Portfolio: Build and repair", digest["report"])
+
+    def test_save_ceo_report_writes_latest_release_packet(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            overview = {
+                "project": {
+                    "id": 321,
+                    "name": "Save Packet",
+                    "project_path": temp_dir,
+                },
+                "project_exists": True,
+                "architecture_ready": True,
+                "blueprint_ready": True,
+                "milestone_total": 1,
+                "stack": "fastapi",
+                "latest_build": {"status": "PASSED"},
+                "quality": {"status": "PASS", "findings": []},
+                "completeness": {"status": "PASS", "findings": []},
+                "security": {"status": "PASS", "findings": []},
+                "pending_approvals": 0,
+                "support_counts": {},
+                "task_counts": {"DONE": 1},
+                "milestone_counts": {"COMPLETE": 1},
+                "recommended_next_action": {"label": "Run release readiness check", "reason": "No blockers."},
+                "specialist_split": {"phase_blockers": [], "blocked_agents": []},
+                "agent_workload": [],
+            }
+
+            with patch("services.project_report.project_overview", return_value=overview):
+                from services.project_report import save_ceo_report
+
+                saved = save_ceo_report(321)
+
+            latest_path = Path(saved["latest_path"])
+            saved_path = Path(saved["saved_path"])
+
+            self.assertEqual(saved["decision"], "READY")
+            self.assertTrue(latest_path.exists())
+            self.assertTrue(saved_path.exists())
+            self.assertIn("Decision: READY", latest_path.read_text(encoding="utf-8"))
+
+    def test_project_update_and_delete_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = ProjectService.create_project("Original Name", "Original description", temp_dir)
+            updated = ProjectService.update_project(project.id, {
+                "name": "Renamed Project",
+                "description": "Updated description",
+                "status": "PAUSED",
+            })
+
+            self.assertEqual(updated.name, "Renamed Project")
+            self.assertEqual(updated.description, "Updated description")
+            self.assertEqual(updated.status, "PAUSED")
+
+            db = SessionLocal()
+            try:
+                task = Task(project_id=project.id, title="Temporary task", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                db.add(Approval(task_id=task.id, title="Temporary approval", reason=""))
+                db.add(AgentRun(task_id=task.id, agent_name="backend", status="COMPLETED"))
+                db.commit()
+                task_id = task.id
+            finally:
+                db.close()
+
+            result = ProjectService.delete_project(project.id)
+
+            db = SessionLocal()
+            try:
+                self.assertIsNone(db.query(Project).filter(Project.id == project.id).first())
+                self.assertEqual(db.query(Task).filter(Task.project_id == project.id).count(), 0)
+                self.assertEqual(db.query(Approval).filter(Approval.task_id == task_id).count(), 0)
+                self.assertEqual(db.query(AgentRun).filter(AgentRun.task_id == task_id).count(), 0)
+            finally:
+                db.close()
+
+            self.assertTrue(result["deleted"])
+            self.assertTrue(Path(temp_dir).exists())
+
+    def test_database_backup_restore_rolls_back_local_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            update_settings({"output_base_dir": temp_dir})
+            db = SessionLocal()
+            try:
+                before = Project(name="Backup Before", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(before)
+                db.commit()
+                backup = create_backup()
+
+                after = Project(name="Backup After", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(after)
+                db.commit()
+            finally:
+                db.close()
+
+            result = restore_backup(backup["backup_path"])
+
+            db = SessionLocal()
+            try:
+                names = {project.name for project in db.query(Project).all()}
+            finally:
+                db.close()
+
+            self.assertIn("Backup Before", names)
+            self.assertNotIn("Backup After", names)
+            self.assertEqual(result["restored_from"], backup["backup_path"])
+            self.assertTrue(Path(result["pre_restore_backup"]).exists())
+
+    def test_approval_review_includes_completeness_and_diff_preview(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Approval Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build approval review",
+                    description="",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                run = AgentRun(
+                    task_id=task.id,
+                    agent_name="backend",
+                    status="COMPLETED",
+                    input_text="",
+                    output_text="done",
+                    output_files=json.dumps(["app/main.py", "tests/test_app.py"]),
+                )
+                db.add(run)
+                db.commit()
+                approval = Approval(task_id=task.id, title="Review backend work", reason="Generated code is ready.")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            with patch("services.approval_service.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.audit_project_completeness", return_value={"status": "FAIL", "findings": [{"severity": "HIGH", "file": "app/main.py", "message": "Incomplete"}]}), \
+                 patch("services.approval_service.scan_project_security", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.git_status", return_value={
+                     "is_repo": True,
+                     "branch": "wacko/task-1-backend",
+                     "status": " M app/main.py\n?? tests/test_app.py\n",
+                     "diff": "diff --git a/app/main.py b/app/main.py\n+print('ready')\n",
+                     "staged_diff": "",
+                 }):
+                from services.approval_service import approval_review_package
+
+                review = approval_review_package(approval_id)
+
+            self.assertEqual(review["completeness"]["status"], "FAIL")
+            self.assertEqual(review["diff"]["changed_files"], ["app/main.py", "tests/test_app.py"])
+            self.assertIn("+print('ready')", review["diff"]["preview"])
+            self.assertEqual(review["output_files"], ["app/main.py", "tests/test_app.py"])
+
+    def test_approval_routing_matches_company_hierarchy(self):
+        from services.approval_routing import reviewer_for_agent
+
+        self.assertEqual(reviewer_for_agent("frontend"), "fullstack")
+        self.assertEqual(reviewer_for_agent("backend"), "fullstack")
+        self.assertEqual(reviewer_for_agent("database"), "fullstack")
+        self.assertEqual(reviewer_for_agent("security"), "fullstack")
+        self.assertEqual(reviewer_for_agent("testing"), "fullstack")
+        self.assertEqual(reviewer_for_agent("support"), "fullstack")
+        self.assertEqual(reviewer_for_agent("fullstack"), "manager")
+        self.assertEqual(reviewer_for_agent("marketing"), "manager")
+        self.assertEqual(reviewer_for_agent("manager"), "ceo")
+        self.assertEqual(reviewer_for_agent(" Backend "), "fullstack")
+        self.assertEqual(reviewer_for_agent("MARKETING"), "manager")
+        self.assertEqual(reviewer_for_agent("wizard"), "manager")
+
+    def test_engineering_approval_auto_flows_through_fullstack_and_manager(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Hierarchy Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build backend workflow",
+                    description="Create API endpoints and persistence.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                run = AgentRun(
+                    task_id=task.id,
+                    agent_name="backend",
+                    status="COMPLETED",
+                    input_text="",
+                    output_text="done",
+                    output_files=json.dumps(["app/main.py"]),
+                )
+                db.add(run)
+                db.commit()
+                task_id = task.id
+            finally:
+                db.close()
+
+            review = {
+                "latest_run": SimpleNamespace(status="COMPLETED"),
+                "latest_build": None,
+                "quality": {"status": "PASS", "findings": []},
+                "completeness": {"status": "PASS", "findings": []},
+                "security": {"status": "PASS", "findings": []},
+            }
+
+            with patch("services.approval_routing.approval_review_package", return_value=review):
+                from services.approval_routing import create_routed_approval
+
+                create_routed_approval(task_id, "backend", "Backend Agent")
+
+            db = SessionLocal()
+            try:
+                approvals = db.query(Approval).filter(Approval.task_id == task_id).order_by(Approval.id).all()
+                task = db.query(Task).filter(Task.id == task_id).first()
+                reviewers = [approval.assigned_reviewer for approval in approvals]
+                statuses = [approval.status for approval in approvals]
+            finally:
+                db.close()
+
+            self.assertEqual(reviewers, ["fullstack", "manager"])
+            self.assertEqual(statuses, ["APPROVED", "APPROVED"])
+            self.assertEqual(task.status, "DONE")
+
+    def test_manager_approval_still_waits_for_ceo(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="CEO Approval Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Approve product strategy",
+                    description="Manager asks CEO for strategic approval.",
+                    assigned_agent="manager",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+            finally:
+                db.close()
+
+            from services.approval_routing import create_routed_approval
+
+            approval = create_routed_approval(task_id, "manager", "Manager Agent")
+
+            db = SessionLocal()
+            try:
+                saved = db.query(Approval).filter(Approval.id == approval.id).first()
+            finally:
+                db.close()
+
+            self.assertEqual(saved.assigned_reviewer, "ceo")
+            self.assertEqual(saved.status, "PENDING")
+
+    def test_agents_api_exposes_reporting_lines(self):
+        from api.main import list_agents
+
+        data = list_agents()
+        self.assertEqual(data["backend"]["reports_to"], "Senior Fullstack Engineer")
+        self.assertEqual(data["fullstack"]["reports_to"], "Manager Agent")
+        self.assertEqual(data["manager"]["reports_to"], "CEO")
+        self.assertEqual(data["backend"]["title"], "Principal Backend Architect")
+        self.assertGreater(data["backend"]["years_experience"], 20)
+        self.assertIn("Owns API behavior", data["backend"]["task_focus"])
+
+    def test_task_creation_normalizes_agent_lane(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = ProjectService.create_project("Agent Normalize", "", temp_dir)
+
+            valid = TaskService.create_task(
+                project.id,
+                "Backend task",
+                "",
+                assigned_agent=" Backend ",
+                acceptance_criteria="- API returns expected response.",
+            )
+            invalid = TaskService.create_task(
+                project.id,
+                "Unknown task",
+                "",
+                assigned_agent="wizard",
+            )
+
+        self.assertEqual(valid.assigned_agent, "backend")
+        self.assertIn("API returns expected response", valid.acceptance_criteria)
+        self.assertEqual(invalid.assigned_agent, "manager")
+
+    def test_task_preflight_roles_follow_runnable_agent_lanes(self):
+        from services.task_service import agent_roles_for_project_tasks, agent_roles_for_task
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = ProjectService.create_project("Preflight Roles", "", temp_dir)
+            backend = TaskService.create_task(project.id, "Backend", "", assigned_agent="backend")
+            fullstack = TaskService.create_task(project.id, "Fullstack", "", assigned_agent="fullstack")
+            done = TaskService.create_task(project.id, "Done security", "", assigned_agent="security")
+            TaskService.update_status(done.id, "DONE")
+
+        self.assertEqual(agent_roles_for_task(backend.id), ["backend"])
+        self.assertEqual(agent_roles_for_task(999999), [])
+        self.assertEqual(agent_roles_for_project_tasks(project.id), ["backend", "fullstack"])
+        self.assertEqual(agent_roles_for_project_tasks(project.id, skip_task_ids={backend.id}), ["fullstack"])
+
+    def test_manager_prompt_and_normalization_use_senior_specialist_split(self):
+        from services.company_service import create_manager_plan, normalize_plan
+
+        model_plan = {
+            "project_name": "Dashboard API",
+            "project_description": "Build a dashboard with an API.",
+            "manager_summary": "Split work between specialists.",
+            "tasks": [
+                {
+                    "title": "Build backend API",
+                    "description": "Create API routes and service behavior.",
+                    "acceptance_criteria": "- Routes are implemented.\n- Service behavior is validated.",
+                    "assigned_agent": "backend",
+                    "priority": "HIGH",
+                }
+            ],
+        }
+
+        with patch("services.company_service.run_model", return_value=json.dumps(model_plan)) as run_model:
+            plan = create_manager_plan("Build an API dashboard", "auto")
+
+        prompt = run_model.call_args.args[1]
+        self.assertIn("Available specialist roster", prompt)
+        self.assertIn("more than 20 years of experience", prompt)
+        self.assertIn("acceptance_criteria", prompt)
+        self.assertIn("Split work across distinct specialists", prompt)
+        self.assertIn("Principal Backend Architect", prompt)
+
+        assigned = {task["assigned_agent"] for task in plan["tasks"]}
+        self.assertTrue({"backend", "fullstack", "security", "testing"}.issubset(assigned))
+        backend_task = next(task for task in plan["tasks"] if task["assigned_agent"] == "backend")
+        self.assertIn("Routes are implemented", backend_task["acceptance_criteria"])
+
+        normalized = normalize_plan("Build an API dashboard", {
+            "tasks": [
+                {
+                    "title": "Use unknown role",
+                    "description": "Create a dashboard API.",
+                    "assigned_agent": "wizard",
+                    "priority": "HIGH",
+                }
+            ]
+        })
+        normalized_agents = {task["assigned_agent"] for task in normalized["tasks"]}
+        self.assertIn("manager", normalized_agents)
+        self.assertTrue({"frontend", "backend", "fullstack", "security", "testing"}.issubset(normalized_agents))
+        self.assertTrue(all(task["acceptance_criteria"] for task in normalized["tasks"]))
+
+    def test_non_software_plan_is_not_forced_through_engineering_split(self):
+        from services.company_service import normalize_plan
+
+        normalized = normalize_plan("Draft a launch campaign", {
+            "tasks": [
+                {
+                    "title": "Draft launch messaging",
+                    "description": "Create positioning copy for a campaign.",
+                    "assigned_agent": "marketing",
+                    "priority": "MEDIUM",
+                }
+            ]
+        })
+
+        self.assertEqual([task["assigned_agent"] for task in normalized["tasks"]], ["marketing"])
+
+    def test_agent_prompt_contains_senior_ownership_contract(self):
+        from agents.registry import get_agent
+        from services.orchestrator import build_agent_prompt
+
+        prompt = build_agent_prompt(
+            "Build backend workflow",
+            "Create API endpoints and service behavior.",
+            "- Endpoint accepts valid input.\n- Service behavior is covered by tests.",
+            get_agent("backend"),
+            "C:/Project/Example",
+            "No context.",
+            "No memory.",
+            "No handoffs.",
+            "Use FastAPI.",
+        )
+
+        self.assertIn("Principal Backend Architect", prompt)
+        self.assertIn("23+ years of experience", prompt)
+        self.assertIn("more than 20 years of experience", prompt)
+        self.assertIn("Owns API behavior", prompt)
+        self.assertIn("Definition of done:", prompt)
+        self.assertIn("Endpoint accepts valid input", prompt)
+        self.assertIn("Write scope:", prompt)
+        self.assertIn("Reporting line:", prompt)
+
+    def test_fullstack_generation_uses_integration_role_rules(self):
+        from agents.developer.developer import developer_agent, role_from_prompt
+        from services.ai_gateway import structured_file_change_prompt
+
+        captured = {}
+
+        def fake_generate(role, task):
+            captured["role"] = role
+            captured["task"] = task
+            return "{}"
+
+        with patch("agents.developer.developer.generate_file_change_response", side_effect=fake_generate):
+            developer_agent("You are the Senior Fullstack Engineer. Integrate backend, database, and frontend work.")
+
+        self.assertEqual(captured["role"], "fullstack")
+        backend_prompt = (
+            "You are the Backend Agent in Wacko Inc.\n\n"
+            "Reporting line: backend reports to the Senior Fullstack Engineer."
+        )
+        self.assertEqual(role_from_prompt(backend_prompt), "backend")
+        self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
+        self.assertEqual(role_from_prompt("You are the Frontend Agent in Wacko Inc."), "frontend")
+
+        prompt = structured_file_change_prompt("fullstack", "Integrate the release.")
+        self.assertIn("Senior Fullstack Engineer", prompt)
+        self.assertIn("cross-stack integration", prompt)
+        self.assertIn("validation commands", prompt)
+
+    def test_project_overview_exposes_senior_work_split(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Split Overview", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                for title, agent in [
+                    ("Build backend API", "backend"),
+                    ("Review security", "security"),
+                    ("Create regression tests", "testing"),
+                    ("Integrate release", "fullstack"),
+                ]:
+                    db.add(Task(
+                        project_id=project.id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        status="BACKLOG",
+                    ))
+                db.commit()
+                project_id = project.id
+            finally:
+                db.close()
+
+            with patch("services.project_overview.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.audit_project_completeness", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.scan_project_security", return_value={"status": "PASS", "findings": []}):
+                from services.project_overview import project_overview
+
+                overview = project_overview(project_id)
+
+        split = overview["specialist_split"]
+        self.assertTrue(split["software_split_ready"])
+        self.assertEqual(split["missing_core_agents"], [])
+        self.assertGreaterEqual(split["assigned_agent_count"], 4)
+        backend = next(agent for agent in overview["agent_workload"] if agent["agent"] == "backend")
+        self.assertEqual(backend["title"], "Principal Backend Architect")
+        self.assertGreater(backend["years_experience"], 20)
+        self.assertEqual(backend["reports_to"], "Senior Fullstack Engineer")
+        self.assertEqual(backend["delivery_stage"], "Implement specialist lane")
+
+    def test_project_overview_exposes_phase_blockers(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Blocked Overview", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                for title, agent, status in [
+                    ("Fix backend API", "backend", "NEEDS_CHANGES"),
+                    ("Review security", "security", "BACKLOG"),
+                    ("Create regression tests", "testing", "BACKLOG"),
+                    ("Integrate release", "fullstack", "BACKLOG"),
+                ]:
+                    db.add(Task(
+                        project_id=project_id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        status=status,
+                    ))
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.project_overview.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.audit_project_completeness", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.scan_project_security", return_value={"status": "PASS", "findings": []}):
+                from services.project_overview import project_overview
+
+                overview = project_overview(project_id)
+
+        split = overview["specialist_split"]
+        self.assertEqual(split["phase_blockers"][0]["agent"], "backend")
+        self.assertEqual(split["phase_blockers"][0]["status"], "NEEDS_CHANGES")
+        self.assertEqual(split["blocked_agents"], ["security", "testing", "fullstack"])
+
+    def test_project_overview_scores_launch_ready_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / ".wacko").mkdir()
+            (root / ".wacko" / "architecture.json").write_text("{}", encoding="utf-8")
+            (root / ".wacko" / "system_blueprint.json").write_text("{}", encoding="utf-8")
+            (root / "ARCHITECTURE.md").write_text("# Architecture\n", encoding="utf-8")
+            (root / "SYSTEM_BLUEPRINT.md").write_text("# Blueprint\n", encoding="utf-8")
+            db = SessionLocal()
+            try:
+                project = Project(name="Ready Overview", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                milestone = Milestone(project_id=project_id, name="Release 1", status="DONE", sort_order=1)
+                db.add(milestone)
+                db.add(BuildRun(project_id=project_id, project_path=temp_dir, stack="python", status="PASSED"))
+                for title, agent in [
+                    ("Build frontend UI", "frontend"),
+                    ("Build backend API", "backend"),
+                    ("Design database schema", "database"),
+                    ("Review security", "security"),
+                    ("Create regression tests", "testing"),
+                    ("Integrate release", "fullstack"),
+                ]:
+                    db.add(Task(
+                        project_id=project_id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        status="COMPLETED",
+                    ))
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.project_overview.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.audit_project_completeness", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.project_overview.scan_project_security", return_value={"status": "PASS", "findings": []}):
+                from services.project_overview import project_overview
+
+                overview = project_overview(project_id)
+
+        readiness = overview["readiness"]
+        self.assertEqual(readiness["score"], 100)
+        self.assertEqual(readiness["label"], "Launch ready")
+        self.assertEqual(readiness["top_gaps"], [])
+        self.assertTrue(all(check["status"] == "PASS" for check in readiness["checks"]))
+        self.assertEqual(overview["operating_plan"][0]["workflow"], "release_check")
+        self.assertTrue(overview["operating_plan"][0]["can_run"])
+
+    def test_project_overview_readiness_names_top_gaps(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Risky Overview", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                db.add(Task(
+                    project_id=project_id,
+                    title="Fix backend API",
+                    description="",
+                    assigned_agent="backend",
+                    status="NEEDS_CHANGES",
+                ))
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.project_overview.audit_python_project", return_value={"status": "FAIL", "findings": [{"severity": "HIGH", "file": "app.py", "message": "broken"}]}), \
+                 patch("services.project_overview.audit_project_completeness", return_value={"status": "FAIL", "findings": [{"severity": "HIGH", "file": "", "message": "missing tests"}]}), \
+                 patch("services.project_overview.scan_project_security", return_value={"status": "WARN", "findings": [{"severity": "HIGH", "file": "app.py", "message": "secret"}]}):
+                from services.project_overview import project_overview
+
+                overview = project_overview(project_id)
+
+        readiness = overview["readiness"]
+        self.assertLess(readiness["score"], 75)
+        gap_keys = {gap["key"] for gap in readiness["top_gaps"]}
+        self.assertIn("build", gap_keys)
+        self.assertIn("project_files", {check["key"] for check in readiness["strengths"]})
+        self.assertTrue(any(check["key"] == "security" and check["deduction"] > 0 for check in readiness["checks"]))
+        plan = overview["operating_plan"]
+        self.assertEqual(plan[0]["workflow"], "build_until_pass")
+        self.assertTrue(plan[0]["can_run"])
+        self.assertEqual(plan[0]["source_gap"], "build")
+
+    def test_project_overview_operating_plan_waits_for_running_job(self):
+        overview = {
+            "latest_job": {"status": "RUNNING", "title": "Full agent build cycle"},
+            "readiness": {"top_gaps": [{"key": "build", "deduction": 12}]},
+        }
+
+        from services.project_overview import operating_plan
+
+        plan = operating_plan(overview)
+
+        self.assertEqual(plan[0]["workflow"], "wait")
+        self.assertFalse(plan[0]["can_run"])
+        self.assertIn("RUNNING", plan[0]["reason"])
+
+    def test_project_task_runner_orders_specialist_lanes_before_fullstack(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Lane Order", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                for title, agent, priority in [
+                    ("Integrate release", "fullstack", "HIGH"),
+                    ("Create regression tests", "testing", "LOW"),
+                    ("Build backend API", "backend", "MEDIUM"),
+                    ("Design database schema", "database", "MEDIUM"),
+                    ("Review security", "security", "HIGH"),
+                    ("Build frontend UI", "frontend", "LOW"),
+                ]:
+                    db.add(Task(
+                        project_id=project_id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        priority=priority,
+                        status="BACKLOG",
+                    ))
+                db.commit()
+            finally:
+                db.close()
+
+            seen = []
+            events = []
+
+            def fake_run_task(task_id, output_dir=None):
+                db = SessionLocal()
+                try:
+                    task = db.query(Task).filter(Task.id == task_id).first()
+                    seen.append(task.assigned_agent)
+                finally:
+                    db.close()
+                return {"task_id": task_id, "status": "COMPLETED"}
+
+            with patch("services.company_service.run_task", side_effect=fake_run_task):
+                from services.company_service import run_project_tasks
+
+                run_project_tasks(
+                    project_id,
+                    output_dir=temp_dir,
+                    emit_event=lambda message, level="INFO", data=None: events.append((message, level, data)),
+                )
+
+        self.assertEqual(seen[:3], ["backend", "database", "frontend"])
+        self.assertEqual(seen[3:5], ["security", "testing"])
+        self.assertEqual(seen[5], "fullstack")
+        event_messages = [event[0] for event in events]
+        self.assertIn("Starting specialist phase 10.", event_messages)
+        self.assertIn("Starting specialist phase 20.", event_messages)
+        self.assertIn("Starting specialist phase 30.", event_messages)
+        self.assertTrue(any("Running backend task #" in message for message in event_messages))
+        self.assertTrue(any("finished with COMPLETED" in message for message in event_messages))
+
+    def test_project_task_runner_blocks_later_phases_after_failed_phase(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Phase Gate", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                for title, agent in [
+                    ("Build backend API", "backend"),
+                    ("Design database schema", "database"),
+                    ("Create regression tests", "testing"),
+                    ("Integrate release", "fullstack"),
+                ]:
+                    db.add(Task(
+                        project_id=project_id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        priority="MEDIUM",
+                        status="BACKLOG",
+                    ))
+                db.commit()
+            finally:
+                db.close()
+
+            seen = []
+            events = []
+
+            def fake_run_task(task_id, output_dir=None):
+                db = SessionLocal()
+                try:
+                    task = db.query(Task).filter(Task.id == task_id).first()
+                    seen.append(task.assigned_agent)
+                    status = "NEEDS_CHANGES" if task.assigned_agent == "backend" else "COMPLETED"
+                    return {"task_id": task_id, "agent_name": task.assigned_agent, "status": status}
+                finally:
+                    db.close()
+
+            with patch("services.company_service.run_task", side_effect=fake_run_task):
+                from services.company_service import run_project_tasks
+
+                results = run_project_tasks(
+                    project_id,
+                    output_dir=temp_dir,
+                    emit_event=lambda message, level="INFO", data=None: events.append((message, level, data)),
+                )
+
+        self.assertEqual(seen, ["backend", "database"])
+        blocked = [result for result in results if result["status"] == "BLOCKED"]
+        self.assertEqual([result["agent_name"] for result in blocked], ["testing", "fullstack"])
+        self.assertIn("Later specialist phases are blocked", blocked[0]["message"])
+        warnings = [event for event in events if event[1] == "WARN"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Later specialist phases are blocked", warnings[0][0])
+        self.assertEqual(
+            [task["agent"] for task in warnings[0][2]["blocked_tasks"]],
+            ["testing", "fullstack"],
+        )
+
+    def test_internal_approval_cannot_be_decided_by_ceo_endpoint(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Internal Approval API Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Backend internal review",
+                    description="Internal review should not be CEO-decidable.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(
+                    task_id=task.id,
+                    title="Senior Fullstack Engineer review: Backend Agent",
+                    reason="Internal technical review.",
+                    assigned_reviewer="fullstack",
+                )
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            from fastapi import HTTPException
+            from api.main import decide_approval
+            from api.schemas import ApprovalDecision
+
+            with self.assertRaises(HTTPException) as error:
+                decide_approval(approval_id, ApprovalDecision(status="APPROVED", notes=""))
+
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertIn("internal company approval chain", error.exception.detail)
+
+    def test_support_escalation_uses_specific_senior_lanes(self):
+        from services.support_service import classify_ticket, escalate_ticket
+
+        ui_classification = classify_ticket(
+            "Feature request",
+            "Could you add a mobile button layout for the dashboard?",
+        )
+        feature_classification = classify_ticket(
+            "Feature request",
+            "Could you add a saved template workflow for project setup?",
+        )
+
+        self.assertEqual(ui_classification["assigned_agent"], "frontend")
+        self.assertEqual(feature_classification["assigned_agent"], "fullstack")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Support Escalation Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                ticket = SupportTicket(
+                    project_id=project.id,
+                    sender_email="customer@example.com",
+                    subject="Feature request",
+                    body="Could you add a saved template workflow for project setup?",
+                )
+                db.add(ticket)
+                db.commit()
+                db.refresh(ticket)
+                ticket_id = ticket.id
+            finally:
+                db.close()
+
+            result = escalate_ticket(ticket_id)
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["task"].assigned_agent, "fullstack")
+        self.assertEqual(result["task"].priority, "MEDIUM")
+
+
+if __name__ == "__main__":
+    unittest.main()

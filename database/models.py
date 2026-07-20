@@ -1,9 +1,8 @@
-from datetime import datetime
-
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from database.db import Base
+from database.time_utils import utc_now
 
 
 class Project(Base):
@@ -14,8 +13,8 @@ class Project(Base):
     description = Column(Text)
     project_path = Column(Text, default="")
     status = Column(String, default="ACTIVE")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tasks = relationship("Task", back_populates="project", cascade="all, delete-orphan")
     build_runs = relationship("BuildRun", back_populates="project", cascade="all, delete-orphan")
@@ -33,9 +32,10 @@ class Task(Base):
     priority = Column(String, default="MEDIUM")
     assigned_agent = Column(String, default="manager")
     requires_approval = Column(Integer, default=1)
+    acceptance_criteria = Column(Text, default="")
     branch_name = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     project = relationship("Project", back_populates="tasks")
     runs = relationship("AgentRun", back_populates="task", cascade="all, delete-orphan")
@@ -52,8 +52,8 @@ class Milestone(Base):
     status = Column(String, default="PLANNED")
     sort_order = Column(Integer, default=0)
     acceptance_criteria = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class AgentRun(Base):
@@ -68,7 +68,7 @@ class AgentRun(Base):
     output_file = Column(Text, default="")
     output_files = Column(Text, default="")
     branch_name = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     completed_at = Column(DateTime, nullable=True)
 
     task = relationship("Task", back_populates="runs")
@@ -82,8 +82,9 @@ class Approval(Base):
     title = Column(String, nullable=False)
     reason = Column(Text, default="")
     status = Column(String, default="PENDING")
+    assigned_reviewer = Column(String, default="ceo")
     decision_notes = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     decided_at = Column(DateTime, nullable=True)
 
     task = relationship("Task", back_populates="approvals")
@@ -96,7 +97,7 @@ class Execution(Base):
     stage = Column(String)
     input_text = Column(Text)
     output_text = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class BuildRun(Base):
@@ -111,7 +112,7 @@ class BuildRun(Base):
     command = Column(Text, default="")
     output_text = Column(Text, default="")
     exit_code = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     completed_at = Column(DateTime, nullable=True)
 
     project = relationship("Project", back_populates="build_runs")
@@ -133,7 +134,7 @@ class Job(Base):
     process_id = Column(Integer, nullable=True)
     retry_of_job_id = Column(Integer, ForeignKey("jobs.id"), nullable=True)
     cancel_requested = Column(Integer, default=0)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
 
@@ -147,7 +148,7 @@ class JobEvent(Base):
     level = Column(String, default="INFO")
     message = Column(Text, default="")
     data_json = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class Setting(Base):
@@ -156,7 +157,7 @@ class Setting(Base):
     id = Column(Integer, primary_key=True)
     key = Column(String, unique=True, nullable=False)
     value = Column(Text, default="")
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class SupportTicket(Base):
@@ -172,8 +173,8 @@ class SupportTicket(Base):
     status = Column(String, default="NEW")
     suggested_reply = Column(Text, default="")
     created_task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class KnowledgeArticle(Base):
@@ -185,8 +186,8 @@ class KnowledgeArticle(Base):
     body = Column(Text, default="")
     tags = Column(Text, default="")
     status = Column(String, default="ACTIVE")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class EmailOutbox(Base):
@@ -200,7 +201,7 @@ class EmailOutbox(Base):
     body = Column(Text, default="")
     status = Column(String, default="QUEUED")
     error_text = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     sent_at = Column(DateTime, nullable=True)
 
 
@@ -216,8 +217,8 @@ class Opportunity(Base):
     priority_score = Column(Integer, default=0)
     validation_notes = Column(Text, default="")
     created_project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class FinanceEntry(Base):
@@ -230,8 +231,8 @@ class FinanceEntry(Base):
     description = Column(Text, default="")
     amount_cents = Column(Integer, default=0)
     currency = Column(String, default="ZAR")
-    occurred_at = Column(DateTime, default=datetime.utcnow)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    occurred_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class MetricEntry(Base):
@@ -244,5 +245,5 @@ class MetricEntry(Base):
     unit = Column(String, default="count")
     source = Column(String, default="manual")
     notes = Column(Text, default="")
-    recorded_at = Column(DateTime, default=datetime.utcnow)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    recorded_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime, default=utc_now)

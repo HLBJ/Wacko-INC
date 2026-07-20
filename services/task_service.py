@@ -1,8 +1,45 @@
 import json
-from datetime import datetime
 
+from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, Task
+from database.time_utils import utc_now
+
+
+def normalize_assigned_agent(agent_key: str | None) -> str:
+    normalized = str(agent_key or "manager").strip().lower()
+    return normalized if normalized in AGENT_PROFILES else "manager"
+
+
+def agent_roles_for_task(task_id: int) -> list[str]:
+    db = SessionLocal()
+    try:
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if task is None:
+            return []
+        return [normalize_assigned_agent(task.assigned_agent)]
+    finally:
+        db.close()
+
+
+def agent_roles_for_project_tasks(
+    project_id: int,
+    skip_task_ids: set | None = None,
+    runnable_statuses: set | None = None,
+) -> list[str]:
+    skip_task_ids = skip_task_ids or set()
+    runnable_statuses = runnable_statuses or {"BACKLOG", "NEEDS_CHANGES"}
+    db = SessionLocal()
+    try:
+        tasks = db.query(Task).filter(Task.project_id == project_id).all()
+        roles = {
+            normalize_assigned_agent(task.assigned_agent)
+            for task in tasks
+            if task.id not in skip_task_ids and task.status in runnable_statuses
+        }
+        return [key for key in AGENT_PROFILES.keys() if key in roles]
+    finally:
+        db.close()
 
 
 class TaskService:
@@ -16,17 +53,20 @@ class TaskService:
         priority="MEDIUM",
         requires_approval=True,
         milestone_id=None,
+        acceptance_criteria="",
     ):
+        normalized_agent = normalize_assigned_agent(assigned_agent)
         db = SessionLocal()
         try:
             task = Task(
                 project_id=project_id,
                 title=title,
                 description=description,
-                assigned_agent=assigned_agent,
+                assigned_agent=normalized_agent,
                 priority=priority,
                 requires_approval=1 if requires_approval else 0,
                 milestone_id=milestone_id,
+                acceptance_criteria=acceptance_criteria,
             )
             db.add(task)
             db.commit()
@@ -105,7 +145,7 @@ class TaskService:
                 run.output_file = output_file
             if output_files is not None:
                 run.output_files = json.dumps(output_files)
-            run.completed_at = datetime.utcnow()
+            run.completed_at = utc_now()
             db.commit()
             db.refresh(run)
             return run
@@ -124,10 +164,15 @@ class TaskService:
             db.close()
 
     @staticmethod
-    def create_approval(task_id, title, reason):
+    def create_approval(task_id, title, reason, assigned_reviewer="ceo"):
         db = SessionLocal()
         try:
-            approval = Approval(task_id=task_id, title=title, reason=reason)
+            approval = Approval(
+                task_id=task_id,
+                title=title,
+                reason=reason,
+                assigned_reviewer=assigned_reviewer,
+            )
             db.add(approval)
             db.commit()
             db.refresh(approval)
@@ -144,7 +189,7 @@ class TaskService:
                 return None
             approval.status = status
             approval.decision_notes = notes
-            approval.decided_at = datetime.utcnow()
+            approval.decided_at = utc_now()
             db.commit()
             db.refresh(approval)
             return approval

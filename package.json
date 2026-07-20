@@ -1,0 +1,85 @@
+{
+  "name": "wacko-inc-os",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first AI-operated software company control panel.",
+  "author": "Wacko Inc",
+  "main": "desktop/electron-main.js",
+  "scripts": {
+    "desktop": "electron .",
+    "desktop:dev": "electron . --dev",
+    "build:ui": "vite build --config frontend/vite.config.js",
+    "dev:ui": "vite --config frontend/vite.config.js",
+    "check:js": "node --check desktop/electron-main.js",
+    "package:win": "electron-builder --win nsis",
+    "package:thin-installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -ThinInstaller -RequireBundledRuntime",
+    "package:thin-portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -PortableZip -ThinInstaller -RequireBundledRuntime",
+    "package:dir": "electron-builder --dir",
+    "package:zip": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -PortableZip -ThinInstaller -RequireBundledRuntime"
+  },
+  "dependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@lucide/vue": "^1.22.0",
+    "vite": "^6.0.7",
+    "vue": "^3.5.13"
+  },
+  "build": {
+    "appId": "za.local.wackoinc.os",
+    "productName": "Wacko Inc OS",
+    "asar": false,
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "icon": "desktop/assets/icon",
+    "files": [
+      "agents/**",
+      "api/**",
+      "database/**",
+      "desktop/**",
+      "scripts/install-ollama-models.bat",
+      "scripts/install-ollama-models.ps1",
+      "scripts/setup-models.ps1",
+      "services/**",
+      "llm.py",
+      "requirements.txt",
+      "README.md",
+      "RELEASE_NOTES.md",
+      ".env.example",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "vendor",
+        "to": "vendor",
+        "filter": [
+          "**/*",
+          "!ollama-models/**"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "desktop/assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  }
+}

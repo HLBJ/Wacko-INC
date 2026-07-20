@@ -1,6 +1,4 @@
 from pathlib import Path
-import subprocess
-import sys
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,10 +6,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from agents.registry import AGENT_PROFILES
-from api.schemas import ApprovalDecision, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, SupportTicketCreate, SupportTicketUpdate, TaskCreate
+from api.schemas import ApprovalDecision, BackupRestoreCreate, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectFileSave, ProjectUpdate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, SupportTicketCreate, SupportTicketUpdate, TaskCreate
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, EmailOutbox, Execution, FinanceEntry, Job, JobEvent, KnowledgeArticle, MetricEntry, Milestone, Opportunity, Project, Setting, SupportTicket, Task
-from database.schema import ensure_schema
+from database.schema import ensure_schema, migration_status
 from llm import model_preflight, ollama_health
 from services.build_service import list_build_runs, run_project_build
 from services.company_service import run_project_tasks, submit_company_goal, submit_project_update
@@ -23,31 +21,39 @@ from services.git_service import merge_branch as git_merge_branch
 from services.git_service import revert_uncommitted as git_revert_uncommitted
 from services.git_service import status as git_status
 from services.ai_gateway import gateway_health
+from services.agent_permissions import permission_summary
+from services.approval_routing import reviewer_for_agent, reviewer_label
 from services.approval_service import approval_review_package
 from services.architecture_contract import ensure_project_contract
-from services.backup_service import create_backup, list_backups
+from services.backup_service import create_backup, list_backups, restore_backup
 from services.company_report import build_company_digest, save_company_digest
 from services.email_service import list_outbox, queue_email, send_email, send_queued
 from services.finance_service import create_finance_entry, finance_summary, list_finance_entries
 from services.job_service import cancel_job, create_job, get_job, job_payload, list_jobs, set_process_id
+from services.job_queue import start_job_or_queue
 from services.job_event_service import list_job_events
 from services.knowledge_service import create_article, list_articles, search_articles, update_article
 from services.metric_service import create_metric_entry, list_metric_entries, metric_summary
 from services.orchestrator import run_task
 from services.opportunity_service import create_opportunity, list_opportunities, mark_converted, opportunity_goal, update_opportunity
-from services.project_file_service import list_project_files, read_project_file
+from services.project_file_service import list_project_files, read_project_file, write_project_file
 from services.project_brief import build_project_brief, save_project_brief
 from services.project_overview import project_overview
 from services.project_quality import audit_python_project
+from services.project_completeness import audit_project_completeness
 from services.project_report import build_ceo_report, save_ceo_report
 from services.project_security import scan_project_security
 from services.project_service import ProjectService
 from services.project_templates import list_templates
 from services.roadmap_service import assign_tasks_to_milestones, ensure_project_roadmap, list_milestones, save_project_roadmap, update_milestone
+from services.runtime_health import runtime_health, runtime_logs, smoke_test
 from services.settings_service import get_settings, update_settings
 from services.support_service import create_ticket, escalate_ticket, list_tickets, triage_ticket, update_ticket
 from services.system_blueprint import ensure_project_blueprint
-from services.task_service import TaskService
+from services.task_service import TaskService, agent_roles_for_project_tasks, agent_roles_for_task
+
+
+BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "security", "testing"]
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -68,15 +74,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def start_worker(job_id: int):
-    process = subprocess.Popen(
-        [sys.executable, "-m", "services.job_worker", str(job_id)],
-        cwd=str(Path.cwd()),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-    )
-    set_process_id(job_id, process.pid)
-    return process.pid
+    return start_job_or_queue(job_id)
 
 
 @app.get("/")
@@ -87,6 +85,26 @@ def dashboard():
 @app.get("/api/health")
 def health():
     return {"status": "ok", "product": "Wacko Inc OS"}
+
+
+@app.get("/api/runtime/health")
+def runtime_health_check():
+    return runtime_health()
+
+
+@app.get("/api/runtime/logs")
+def runtime_log_tail():
+    return runtime_logs()
+
+
+@app.post("/api/runtime/smoke-test")
+def runtime_smoke_test():
+    return smoke_test()
+
+
+@app.get("/api/database/migrations")
+def database_migrations():
+    return migration_status()
 
 
 @app.get("/api/ollama/health")
@@ -138,8 +156,14 @@ def list_agents():
     return {
         key: {
             "name": value["name"],
+            "title": value.get("title", value["name"]),
+            "years_experience": value.get("years_experience", 20),
+            "seniority": value.get("seniority", "20+ years of relevant senior experience."),
+            "task_focus": value.get("task_focus", value["description"]),
             "description": value["description"],
             "capabilities": value["capabilities"],
+            "permissions": permission_summary(key),
+            "reports_to": reviewer_label(reviewer_for_agent(key)),
         }
         for key, value in AGENT_PROFILES.items()
     }
@@ -272,6 +296,20 @@ def create_database_backup():
 @app.get("/api/backups")
 def backups():
     return list_backups()
+
+
+@app.post("/api/backups/restore")
+def restore_database_backup(payload: BackupRestoreCreate):
+    if payload.confirm != "RESTORE":
+        raise HTTPException(status_code=400, detail="Set confirm to RESTORE to restore a backup.")
+    try:
+        result = restore_backup(payload.backup_path)
+        ensure_schema()
+        return result
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/email/outbox")
@@ -417,6 +455,31 @@ def list_projects():
     return ProjectService.list_projects()
 
 
+@app.patch("/api/projects/{project_id}")
+def update_project(project_id: int, payload: ProjectUpdate):
+    if hasattr(payload, "model_dump"):
+        data = payload.model_dump(exclude_unset=True)
+    else:
+        data = payload.dict(exclude_unset=True)
+    try:
+        result = ProjectService.update_project(project_id, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return result
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: int, confirm: str = ""):
+    if confirm != "DELETE":
+        raise HTTPException(status_code=400, detail="Set confirm to DELETE to delete a project.")
+    result = ProjectService.delete_project(project_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return result
+
+
 @app.get("/api/projects/{project_id}/overview")
 def get_project_overview(project_id: int):
     result = project_overview(project_id)
@@ -462,9 +525,28 @@ def project_file_content(project_id: int, path: str):
     return result
 
 
+@app.put("/api/projects/{project_id}/files/content")
+def save_project_file_content(project_id: int, payload: ProjectFileSave):
+    try:
+        result = write_project_file(project_id, payload.path, payload.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return result
+
+
 @app.get("/api/projects/{project_id}/quality")
 def project_quality(project_id: int):
     result = audit_python_project(project_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return result
+
+
+@app.get("/api/projects/{project_id}/completeness")
+def project_completeness(project_id: int):
+    result = audit_project_completeness(project_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return result
@@ -535,7 +617,7 @@ def project_workflow(project_id: int, payload: ProjectWorkflowCreate, background
         workflow = recommendation.get("workflow", "release_check")
 
     if workflow == "run_agents":
-        preflight = model_preflight(["developer", "security", "testing"])
+        preflight = model_preflight(agent_roles_for_project_tasks(project_id))
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         job = create_job("agent_project_run", "Run project agents", project_id)
@@ -543,7 +625,7 @@ def project_workflow(project_id: int, payload: ProjectWorkflowCreate, background
         return {"status": "started", "workflow": workflow, "requested_workflow": payload.workflow, "project_id": project_id, "job_id": job.id}
 
     if workflow == "full_cycle":
-        preflight = model_preflight(["developer", "security", "testing"])
+        preflight = model_preflight(agent_roles_for_project_tasks(project_id))
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         job = create_job(
@@ -577,7 +659,7 @@ def project_workflow(project_id: int, payload: ProjectWorkflowCreate, background
         return {"status": "started", "workflow": workflow, "requested_workflow": payload.workflow, "project_id": project_id, "job_id": job.id}
 
     if workflow in {"build_until_pass", "fix_project"}:
-        preflight = model_preflight(["developer", "security", "testing"])
+        preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         job = create_job(
@@ -612,43 +694,23 @@ def project_workflow(project_id: int, payload: ProjectWorkflowCreate, background
             "workflow": workflow,
             "requested_workflow": payload.workflow,
             "quality": audit_python_project(project_id),
+            "completeness": audit_project_completeness(project_id),
             "security": scan_project_security(project_id),
         }
 
     if workflow == "release_check":
-        overview = project_overview(project_id)
-        blockers = []
-        if not overview:
+        report = build_ceo_report(project_id)
+        if report is None:
             raise HTTPException(status_code=404, detail="Project not found")
-        if not overview.get("project_exists"):
-            blockers.append("Project path does not exist.")
-        if not overview.get("architecture_ready"):
-            blockers.append("Architecture contract is missing.")
-        if (overview.get("latest_build") or {}).get("status") != "PASSED":
-            blockers.append("Latest build/test run has not passed.")
-        if overview.get("quality", {}).get("status") != "PASS":
-            blockers.append("Quality review is not passing.")
-        blocking_security = [
-            item for item in overview.get("security", {}).get("findings", [])
-            if item.get("severity") in {"CRITICAL", "HIGH"}
-        ]
-        if blocking_security:
-            blockers.append(f"{len(blocking_security)} high-risk security finding(s) remain.")
-        if overview.get("pending_approvals", 0):
-            blockers.append(f"{overview['pending_approvals']} approval(s) are still pending.")
-        unfinished = {
-            status: count for status, count in overview.get("task_counts", {}).items()
-            if status not in {"DONE", "AWAITING_APPROVAL"} and count
-        }
-        if unfinished:
-            blockers.append("Unfinished tasks remain: " + ", ".join(f"{key}={value}" for key, value in unfinished.items()))
         return {
             "status": "completed",
             "workflow": workflow,
             "requested_workflow": payload.workflow,
-            "ready": not blockers,
-            "blockers": blockers,
-            "overview": overview,
+            "ready": report["ready"],
+            "decision": report.get("decision", "READY" if report["ready"] else "BLOCKED"),
+            "blockers": report["blockers"],
+            "report": report["report"],
+            "overview": report.get("overview"),
         }
 
     raise HTTPException(status_code=400, detail=f"Unknown workflow: {payload.workflow}")
@@ -717,6 +779,7 @@ def create_task(payload: TaskCreate):
         priority=payload.priority,
         requires_approval=payload.requires_approval,
         milestone_id=payload.milestone_id,
+        acceptance_criteria=payload.acceptance_criteria,
     )
 
 
@@ -727,7 +790,10 @@ def list_tasks(project_id: int | None = None):
 
 @app.post("/api/tasks/{task_id}/run")
 def run_agent_task(task_id: int):
-    preflight = model_preflight(["developer", "security", "testing"])
+    roles = agent_roles_for_task(task_id)
+    if not roles:
+        raise HTTPException(status_code=404, detail="Task not found")
+    preflight = model_preflight(roles)
     if not preflight["ok"]:
         raise HTTPException(status_code=503, detail=preflight)
     job = create_job("agent_task_run", "Run single agent task", task_id=task_id)
@@ -740,7 +806,7 @@ def run_project(project_id: int, background_tasks: BackgroundTasks):
     project = ProjectService.get_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    preflight = model_preflight(["developer", "security", "testing"])
+    preflight = model_preflight(agent_roles_for_project_tasks(project_id))
     if not preflight["ok"]:
         raise HTTPException(status_code=503, detail=preflight)
     job = create_job("agent_project_run", "Run project agents", project_id)
@@ -754,7 +820,7 @@ def build_project(project_id: int, payload: BuildRunCreate, background_tasks: Ba
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     if payload.auto_fix:
-        preflight = model_preflight(["developer", "security", "testing"])
+        preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
     job = create_job(
@@ -803,7 +869,8 @@ def retry_job_endpoint(job_id: int, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=404, detail="Job not found")
 
     if original.job_type in {"agent_project_run", "agent_project_update", "full_cycle", "autopilot"}:
-        preflight = model_preflight(["developer", "security", "testing"])
+        roles = agent_roles_for_project_tasks(original.project_id, skip_task_ids=set(job_payload(original).get("skip_task_ids", []))) if original.project_id else []
+        preflight = model_preflight(roles)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         new_job = create_job(
@@ -818,7 +885,10 @@ def retry_job_endpoint(job_id: int, background_tasks: BackgroundTasks):
         return new_job
 
     if original.job_type == "agent_task_run" and original.task_id:
-        preflight = model_preflight(["developer", "security", "testing"])
+        roles = agent_roles_for_task(original.task_id)
+        if not roles:
+            raise HTTPException(status_code=404, detail="Task not found")
+        preflight = model_preflight(roles)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         new_job = create_job(
@@ -836,7 +906,7 @@ def retry_job_endpoint(job_id: int, background_tasks: BackgroundTasks):
     if original.job_type == "build":
         payload = job_payload(original)
         if payload.get("auto_fix", True):
-            preflight = model_preflight(["developer", "security", "testing"])
+            preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
             if not preflight["ok"]:
                 raise HTTPException(status_code=503, detail=preflight)
         new_job = create_job(
@@ -933,17 +1003,33 @@ def decide_approval(approval_id: int, payload: ApprovalDecision):
     if status not in {"APPROVED", "REJECTED"}:
         raise HTTPException(status_code=400, detail="Decision must be APPROVED or REJECTED")
 
+    db = SessionLocal()
+    try:
+        approval_row = db.query(Approval).filter(Approval.id == approval_id).first()
+        if approval_row is None:
+            raise HTTPException(status_code=404, detail="Approval not found")
+        assigned_reviewer = approval_row.assigned_reviewer or "ceo"
+    finally:
+        db.close()
+
+    if assigned_reviewer != "ceo":
+        raise HTTPException(
+            status_code=400,
+            detail=f"This approval belongs to {reviewer_label(assigned_reviewer)} and is handled by the internal company approval chain.",
+        )
+
     if status == "APPROVED":
         review = approval_review_package(approval_id)
         quality_status = review.get("quality", {}).get("status") if review else None
+        completeness_status = review.get("completeness", {}).get("status") if review else None
         security_findings = review.get("security", {}).get("findings", []) if review else []
         blocking_security = any(item.get("severity") in {"CRITICAL", "HIGH"} for item in security_findings)
         build_status = review.get("latest_build").status if review and review.get("latest_build") else None
         notes = (payload.notes or "").lower()
-        if (quality_status == "FAIL" or build_status == "FAILED" or blocking_security) and "override" not in notes:
+        if (quality_status == "FAIL" or completeness_status == "FAIL" or build_status == "FAILED" or blocking_security) and "override" not in notes:
             raise HTTPException(
                 status_code=400,
-                detail="Build, quality, or security is failing. Add 'override' in approval notes to approve anyway.",
+                detail="Build, quality, completeness, or security is failing. Add 'override' in approval notes to approve anyway.",
             )
 
     approval = TaskService.decide_approval(approval_id, status, payload.notes or "")

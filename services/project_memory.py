@@ -1,7 +1,7 @@
 import json
-from datetime import datetime
 from pathlib import Path
 
+from database.time_utils import utc_now
 from services.file_writer import safe_project_path
 
 
@@ -58,11 +58,25 @@ def read_recent_handoffs(project_dir: str, max_items: int = 8) -> str:
             item = json.loads(line)
         except json.JSONDecodeError:
             continue
+        validation_steps = item.get("validation_steps") or []
+        validation_text = ""
+        if validation_steps:
+            validation_text = f" | Validated: {'; '.join(map(str, validation_steps[:3]))}"
         entries.append(
             f"- {item.get('created_at', '')} | {item.get('agent', '')} | "
-            f"{item.get('task', '')}: {item.get('summary', '')}"
+            f"{item.get('task', '')}: {item.get('summary', '')}{validation_text}"
         )
     return "\n".join(entries) or "No prior handoffs recorded."
+
+
+def _list_field(payload: dict, *keys: str) -> list:
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, list):
+            return value
+        if isinstance(value, str) and value.strip():
+            return [value.strip()]
+    return []
 
 
 def parse_agent_summary(output: str) -> dict:
@@ -81,8 +95,9 @@ def parse_agent_summary(output: str) -> dict:
     return {
         "summary": str(payload.get("summary") or output[:500]).strip(),
         "files": [str(item.get("path")) for item in files if isinstance(item, dict) and item.get("path")],
-        "assumptions": payload.get("assumptions") if isinstance(payload.get("assumptions"), list) else [],
-        "risks": payload.get("risks") if isinstance(payload.get("risks"), list) else [],
+        "assumptions": _list_field(payload, "assumptions"),
+        "risks": _list_field(payload, "risks"),
+        "validation_steps": _list_field(payload, "validation_steps", "validation", "validation_commands"),
     }
 
 
@@ -95,7 +110,7 @@ def append_handoff(
 ) -> dict:
     parsed = parse_agent_summary(output)
     entry = {
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": utc_now().isoformat(),
         "agent": agent_name,
         "task": task_title,
         "summary": parsed["summary"][:1000],
@@ -103,6 +118,7 @@ def append_handoff(
         "generated_files": generated_files or [],
         "assumptions": parsed["assumptions"],
         "risks": parsed["risks"],
+        "validation_steps": parsed["validation_steps"],
     }
 
     path = handoff_file(project_dir)
@@ -133,7 +149,7 @@ def update_project_memory(
     lines = [
         "",
         "## Latest Agent Handoff",
-        f"- Time: {datetime.utcnow().isoformat()}",
+        f"- Time: {utc_now().isoformat()}",
         f"- Agent: {agent_name}",
         f"- Task: {task_title}",
         f"- Summary: {parsed['summary'][:1000]}",
@@ -144,6 +160,8 @@ def update_project_memory(
         lines.append(f"- Assumptions: {'; '.join(map(str, parsed['assumptions']))}")
     if parsed["risks"]:
         lines.append(f"- Risks: {'; '.join(map(str, parsed['risks']))}")
+    if parsed["validation_steps"]:
+        lines.append(f"- Validation: {'; '.join(map(str, parsed['validation_steps']))}")
 
     with path.open("a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")

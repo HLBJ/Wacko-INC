@@ -31,13 +31,20 @@ class GatewayResponseError(ValueError):
 def gateway_health() -> dict[str, Any]:
     health = ollama_health()
     return {
+        "ok": bool(health.get("ok")),
         "provider": GATEWAY_PROVIDER,
         "local_only": True,
         "ollama": health,
         "models": {
             "manager": model_for("manager", "qwen2.5:3b"),
             "developer": model_for("developer", "qwen2.5-coder:3b"),
+            "frontend": model_for("frontend", "qwen2.5-coder:3b"),
+            "backend": model_for("backend", "qwen2.5-coder:3b"),
+            "database": model_for("database", "qwen2.5-coder:3b"),
+            "fullstack": model_for("fullstack", "qwen2.5-coder:3b"),
             "reviewer": model_for("reviewer", "qwen2.5:3b"),
+            "security": model_for("security", "qwen2.5-coder:3b"),
+            "testing": model_for("testing", "qwen2.5-coder:3b"),
         },
         "contract": JSON_CONTRACT,
     }
@@ -194,6 +201,12 @@ def structured_file_change_prompt(role: str, task: str, feedback: str | None = N
         "database": (
             "- You are the Database Agent. Prefer schema, migration, repository, and database setup files.\n"
             "- Do not replace Pydantic/API schema files with ORM-only models unless you also update every import and route that depends on them.\n"
+        ),
+        "fullstack": (
+            "- You are the Senior Fullstack Engineer. Own cross-stack integration, architecture fit, release readiness, and technical acceptance.\n"
+            "- Prefer minimal integration fixes across frontend, backend, database, and tests after specialist lanes have produced their work.\n"
+            "- Do not replace a specialist lane wholesale; reconcile interfaces, imports, contracts, and build/test gaps.\n"
+            "- Include validation commands that prove the integrated slice works locally.\n"
         ),
         "testing": (
             "- You are the Testing Agent. Prefer tests/, backend/tests/, fixtures, and test configuration files.\n"

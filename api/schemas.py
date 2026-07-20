@@ -9,6 +9,13 @@ class ProjectCreate(BaseModel):
     project_path: Optional[str] = None
 
 
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    project_path: Optional[str] = None
+    status: Optional[str] = None
+
+
 class OpportunityCreate(BaseModel):
     title: str
     problem: str = ""
@@ -43,6 +50,11 @@ class MetricEntryCreate(BaseModel):
     notes: str = ""
 
 
+class BackupRestoreCreate(BaseModel):
+    backup_path: str
+    confirm: str = ""
+
+
 class TaskCreate(BaseModel):
     project_id: int
     milestone_id: Optional[int] = None
@@ -50,6 +62,7 @@ class TaskCreate(BaseModel):
     description: str = ""
     assigned_agent: str = "manager"
     priority: str = "MEDIUM"
+    acceptance_criteria: str = ""
     requires_approval: bool = True
 
 
@@ -76,6 +89,11 @@ class ProjectUpdateCreate(BaseModel):
     auto_start: bool = True
 
 
+class ProjectFileSave(BaseModel):
+    path: str
+    content: str
+
+
 class BuildRunCreate(BaseModel):
     project_path: Optional[str] = None
     stack: Optional[str] = None
@@ -94,9 +112,21 @@ class SettingsUpdate(BaseModel):
     output_base_dir: Optional[str] = None
     max_fix_attempts: Optional[int] = None
     max_autopilot_cycles: Optional[int] = None
+    max_concurrent_jobs: Optional[int] = None
     local_only: Optional[bool] = None
     auto_save_ceo_reports: Optional[bool] = None
     email_dry_run: Optional[bool] = None
+    ollama_base_url: Optional[str] = None
+    ollama_default_model: Optional[str] = None
+    ollama_manager_model: Optional[str] = None
+    ollama_developer_model: Optional[str] = None
+    ollama_reviewer_model: Optional[str] = None
+    ollama_security_model: Optional[str] = None
+    ollama_testing_model: Optional[str] = None
+    ollama_num_predict: Optional[int] = None
+    wacko_port: Optional[int] = None
+    wacko_start_ollama: Optional[bool] = None
+    wacko_keep_services_running: Optional[bool] = None
     admin_email: Optional[str] = None
     smtp_host: Optional[str] = None
     smtp_port: Optional[int] = None

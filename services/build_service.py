@@ -1,13 +1,14 @@
 import json
-from datetime import datetime
 from pathlib import Path
 
 from database.db import SessionLocal
 from database.models import BuildRun, Project
+from database.time_utils import utc_now
 from services.command_runner import run_command
 from services.file_writer import resolve_output_dir
 from services.git_service import current_branch_for_path
 from services.project_quality import audit_python_project
+from services.project_completeness import audit_project_completeness
 from services.project_security import scan_project_security
 from services.task_service import TaskService
 
@@ -145,7 +146,7 @@ def complete_build_run(build_run_id: int, status: str, command: str, output: str
         run.command = command
         run.output_text = output
         run.exit_code = exit_code
-        run.completed_at = datetime.utcnow()
+        run.completed_at = utc_now()
         db.commit()
         db.refresh(run)
         return run
@@ -220,6 +221,19 @@ def run_project_build(
             "timed_out": False,
         })
 
+    completeness = audit_project_completeness(project_id, project_path=path, stack=detected_stack)
+    blocking_completeness = completeness and any(
+        item.get("severity") == "HIGH" for item in completeness.get("findings", [])
+    )
+    if blocking_completeness:
+        command_results.append({
+            "command": "wacko completeness review",
+            "cwd": path,
+            "exit_code": 1,
+            "output": json.dumps(completeness["findings"], indent=2),
+            "timed_out": False,
+        })
+
     security = scan_project_security(project_id)
     blocking_security = security and any(
         item.get("severity") in {"CRITICAL", "HIGH"} for item in security.get("findings", [])
@@ -255,6 +269,7 @@ def run_project_build(
                 "Focused fix summary:\n"
                 f"{fix_summary}\n\n"
                 "If the failure includes Wacko quality review findings, fix those exact findings first.\n"
+                "If the failure includes Wacko completeness review findings, add the missing real implementation files first.\n"
                 "If the failure includes Wacko security review findings, fix high-severity security issues before cosmetic work.\n"
                 "Study the project and update the files needed to make the build/test pass."
             ),
@@ -271,5 +286,6 @@ def run_project_build(
         "project_path": path,
         "branch_name": branch_name,
         "commands": command_results,
+        "completeness": completeness,
         "fix_task_id": fix_task.id if fix_task else None,
     }

@@ -6,6 +6,10 @@ from services.project_report import build_ceo_report, save_ceo_report
 from services.roadmap_service import assign_tasks_to_milestones, ensure_project_roadmap
 from services.settings_service import get_settings
 from services.system_blueprint import ensure_project_blueprint
+from services.task_service import agent_roles_for_project_tasks
+
+
+BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "security", "testing"]
 
 
 def _release_summary(project_id: int) -> dict:
@@ -96,7 +100,10 @@ def run_project_autopilot(
             continue
 
         if workflow == "run_agents":
-            preflight = model_preflight(["developer", "security", "testing"])
+            preflight = model_preflight(agent_roles_for_project_tasks(
+                job.project_id,
+                skip_task_ids=set(payload.get("skip_task_ids", [])),
+            ))
             if not preflight["ok"]:
                 emit_event(preflight["message"], level="ERROR", data=preflight)
                 step["status"] = "BLOCKED"
@@ -112,6 +119,7 @@ def run_project_autopilot(
                 job.project_id,
                 skip_task_ids=set(payload.get("skip_task_ids", [])),
                 output_dir=payload.get("output_dir") or overview["project"]["project_path"],
+                emit_event=emit_event,
             )
             step["status"] = "COMPLETED"
             emit_event("Agent task run completed.", data={"result_count": len(step["result"] or [])})
@@ -119,7 +127,7 @@ def run_project_autopilot(
             continue
 
         if workflow == "build_until_pass":
-            preflight = model_preflight(["developer", "security", "testing"])
+            preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
             if not preflight["ok"]:
                 emit_event(preflight["message"], level="ERROR", data=preflight)
                 step["status"] = "BLOCKED"
@@ -148,6 +156,7 @@ def run_project_autopilot(
             report = save_ceo_report(job.project_id) if settings.get("auto_save_ceo_reports") else _release_summary(job.project_id)
             step["result"] = {
                 "ready": report["ready"],
+                "decision": report.get("decision", "READY" if report["ready"] else "BLOCKED"),
                 "blockers": report["blockers"],
                 "saved_path": report.get("saved_path"),
             }

@@ -1,9 +1,9 @@
 import smtplib
-from datetime import datetime
 from email.message import EmailMessage
 
 from database.db import SessionLocal
 from database.models import EmailOutbox
+from database.time_utils import utc_now
 from services.settings_service import get_settings
 
 
@@ -54,7 +54,7 @@ def _mark_email(email_id: int, status: str, error_text: str = ""):
         item.status = status
         item.error_text = error_text
         if status in {"SENT", "DRY_RUN"}:
-            item.sent_at = datetime.utcnow()
+            item.sent_at = utc_now()
         db.commit()
         db.refresh(item)
         return item

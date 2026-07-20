@@ -3,6 +3,7 @@ import json
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, Task
 from services.git_service import status as git_status
+from services.project_completeness import audit_project_completeness
 from services.project_quality import audit_python_project
 from services.project_security import scan_project_security
 
@@ -15,6 +16,36 @@ def _parse_output_files(value: str | None) -> list[str]:
     except json.JSONDecodeError:
         return [value]
     return parsed if isinstance(parsed, list) else []
+
+
+def _diff_summary(git: dict | None, max_chars: int = 12000) -> dict:
+    if not git or not git.get("is_repo"):
+        return {
+            "available": False,
+            "changed_files": [],
+            "preview": "",
+            "truncated": False,
+            "message": "Project is not a Git repository yet.",
+        }
+
+    diff = "\n".join(
+        item
+        for item in [git.get("staged_diff", ""), git.get("diff", "")]
+        if item
+    )
+    changed_files = [
+        line[3:].strip()
+        for line in (git.get("status") or "").splitlines()
+        if len(line) > 3
+    ]
+    truncated = len(diff) > max_chars
+    return {
+        "available": True,
+        "changed_files": changed_files,
+        "preview": diff[:max_chars],
+        "truncated": truncated,
+        "message": "Diff preview is ready." if diff else "No file diff is currently available.",
+    }
 
 
 def approval_review_package(approval_id: int) -> dict | None:
@@ -45,6 +76,7 @@ def approval_review_package(approval_id: int) -> dict | None:
         branch_name = task.branch_name if task else ""
         git = git_status(project_id, project_path) if project_id else None
         quality = audit_python_project(project_id) if project_id else None
+        completeness = audit_project_completeness(project_id) if project_id else None
         security = scan_project_security(project_id) if project_id else None
 
         return {
@@ -54,7 +86,9 @@ def approval_review_package(approval_id: int) -> dict | None:
             "output_files": _parse_output_files(latest_run.output_files if latest_run else ""),
             "latest_build": latest_build,
             "git": git,
+            "diff": _diff_summary(git),
             "quality": quality,
+            "completeness": completeness,
             "security": security,
             "project_id": project_id,
             "project_path": project_path,
