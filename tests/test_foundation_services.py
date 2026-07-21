@@ -1498,6 +1498,31 @@ def health():
             finally:
                 db.close()
 
+    def test_task_service_append_description_adds_blank_line_separator(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Append Description Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build widget", description="Original details.")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+            finally:
+                db.close()
+
+            updated = TaskService.append_description(task_id, "Reviewer feedback (per-file):\n- app/main.py: fix this")
+
+            self.assertEqual(
+                updated.description,
+                "Original details.\n\nReviewer feedback (per-file):\n- app/main.py: fix this",
+            )
+
+            self.assertIsNone(TaskService.append_description(999999, "unused"))
+
 
 if __name__ == "__main__":
     unittest.main()
