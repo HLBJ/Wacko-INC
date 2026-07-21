@@ -21,7 +21,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{test_db.as_posix()}"
 
 from database.schema import ensure_schema
 from database.db import SessionLocal, engine
-from database.models import AgentRun, Approval, BuildRun, Milestone, Project, SupportTicket, Task
+from database.models import AgentRun, Approval, ApprovalComment, BuildRun, Milestone, Project, SupportTicket, Task
 from services.agent_permissions import validate_agent_file_write
 from services.backup_service import create_backup, restore_backup
 from services.file_writer import extract_generated_files, write_agent_output
@@ -1456,6 +1456,47 @@ def health():
         self.assertIsNone(result["error"])
         self.assertEqual(result["task"].assigned_agent, "fullstack")
         self.assertEqual(result["task"].priority, "MEDIUM")
+
+    def test_approval_comment_round_trip_and_cascade_delete(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment Model Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Add comment support", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review comment support", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+
+                db.add(ApprovalComment(approval_id=approval_id, file_path="app/main.py", comment="Looks risky."))
+                db.commit()
+            finally:
+                db.close()
+
+            db = SessionLocal()
+            try:
+                saved_approval = db.query(Approval).filter(Approval.id == approval_id).first()
+                self.assertEqual(len(saved_approval.comments), 1)
+                self.assertEqual(saved_approval.comments[0].file_path, "app/main.py")
+                self.assertEqual(saved_approval.comments[0].comment, "Looks risky.")
+
+                db.delete(saved_approval)
+                db.commit()
+            finally:
+                db.close()
+
+            db = SessionLocal()
+            try:
+                self.assertEqual(db.query(ApprovalComment).filter(ApprovalComment.approval_id == approval_id).count(), 0)
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":
