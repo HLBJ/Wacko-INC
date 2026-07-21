@@ -629,6 +629,7 @@ async function reviewApproval(approvalId) {
     state.approvalFileFilter = "";
     state.approvalCollapsedFiles = [];
     state.approvalCommentDrafts = {};
+    state.approvalCommentBusy = null;
   } finally {
     state.approvalBusy = null;
   }
@@ -678,6 +679,7 @@ async function decideApproval(approvalId, status) {
     state.approvalFileFilter = "";
     state.approvalCollapsedFiles = [];
     state.approvalCommentDrafts = {};
+    state.approvalCommentBusy = null;
     await refresh();
   } finally {
     state.approvalBusy = null;
