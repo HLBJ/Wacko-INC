@@ -53,6 +53,7 @@ A local-first control panel for running a small AI software company from one mac
 - Approve or reject completed work from the dashboard.
 - Browse generated project files, preview/edit text files, and ask agents to study/update an existing project.
 - Reject weak agent output when implementation tasks produce no real files, tiny placeholder files, or a one-file non-vertical-slice for larger app/system work.
+- Filter and comment on individual changed files during CEO approval review, with per-file feedback carried into the task the next time an agent works on it.
 
 ## Agent workforce
 
@@ -268,5 +269,4 @@ This project is designed around approval gates. Agents can draft work, plans, re
 - Optional offline packaging flow for users who deliberately want to bundle model stores.
 - Support inbox ingestion from real email accounts.
 - Marketing research connectors.
-- Richer approval code-review controls such as per-file filtering and comments.
 - Additional UI polish after real-world project runs expose friction.

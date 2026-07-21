@@ -56,4 +56,4 @@ This artifact has been smoke-tested with:
 - NSIS installer packaging is still slow in this environment, so the verified v1 distribution is the portable ZIP/unpacked folder.
 - Models require internet access during setup unless they are preinstalled in the configured Ollama model store.
 - Real email inbox ingestion and marketing research connectors are not complete.
-- Approval diffs are useful for review, but do not yet support comments or per-file filtering.
+- Approval diffs now support per-file filtering and comments; per-line/hunk comments and partial (per-file) approve/reject decisions are still not supported.
