@@ -25,7 +25,7 @@ This is a known gap (explicitly listed in README.md and RELEASE_NOTES.md). The C
 
 ## Data model
 
-New table, `approval_comments`, added via a new migration `0004_approval_comments` in `database/schema.py` (following the existing pattern of `MIGRATIONS` entries):
+New table, `approval_comments`. No `database/schema.py` migration entry is needed: `ensure_schema()` calls `Base.metadata.create_all(bind=engine)` before running `MIGRATIONS`, and `create_all` already creates any table backed by a new model that doesn't yet exist. The `MIGRATIONS`/`add_column_if_missing` machinery in that file exists only to add columns to existing tables.
 
 ```python
 class ApprovalComment(Base):
