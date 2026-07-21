@@ -1523,6 +1523,89 @@ def health():
 
             self.assertIsNone(TaskService.append_description(999999, "unused"))
 
+    def test_approval_comment_crud_and_feedback_formatting(self):
+        from services.approval_service import create_comment, delete_comment, format_review_feedback, list_comments_for_approval
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment CRUD Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            self.assertIsNone(create_comment(999999, "app/main.py", "orphan comment"))
+
+            first = create_comment(approval_id, "app/main.py", "Missing error handling.")
+            second = create_comment(approval_id, "app/schemas.py", "Field name is unclear.")
+            self.assertIsNotNone(first)
+            self.assertIsNotNone(second)
+
+            comments = list_comments_for_approval(approval_id)
+            self.assertEqual([c.file_path for c in comments], ["app/main.py", "app/schemas.py"])
+
+            feedback = format_review_feedback(comments, "Please address both before resubmitting.")
+            self.assertEqual(
+                feedback,
+                "Reviewer feedback (per-file):\n"
+                "- app/main.py: Missing error handling.\n"
+                "- app/schemas.py: Field name is unclear.\n\n"
+                "Overall notes: Please address both before resubmitting.",
+            )
+
+            self.assertEqual(format_review_feedback([], ""), "")
+
+            self.assertTrue(delete_comment(approval_id, first.id))
+            self.assertFalse(delete_comment(approval_id, first.id))
+            self.assertFalse(delete_comment(approval_id, 999999))
+
+            remaining = list_comments_for_approval(approval_id)
+            self.assertEqual([c.file_path for c in remaining], ["app/schemas.py"])
+
+    def test_approval_review_package_includes_comments(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Review Comments Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="", assigned_agent="backend", status="AWAITING_APPROVAL")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+                db.add(ApprovalComment(approval_id=approval_id, file_path="app/main.py", comment="Check this."))
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.approval_service.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.audit_project_completeness", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.scan_project_security", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.git_status", return_value={"is_repo": False, "status": "", "diff": ""}):
+                from services.approval_service import approval_review_package
+
+                review = approval_review_package(approval_id)
+
+            self.assertEqual(len(review["comments"]), 1)
+            self.assertEqual(review["comments"][0].file_path, "app/main.py")
+
 
 if __name__ == "__main__":
     unittest.main()
