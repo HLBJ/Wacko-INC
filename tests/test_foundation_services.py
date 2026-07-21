@@ -1606,6 +1606,135 @@ def health():
             self.assertEqual(len(review["comments"]), 1)
             self.assertEqual(review["comments"][0].file_path, "app/main.py")
 
+    def test_approval_comment_endpoints_create_and_delete(self):
+        from api.main import add_approval_comment, remove_approval_comment
+        from api.schemas import ApprovalCommentCreate
+        from fastapi import HTTPException
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment Endpoint Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            created = add_approval_comment(approval_id, ApprovalCommentCreate(file_path="app/main.py", comment="Needs a test."))
+            self.assertEqual(created.file_path, "app/main.py")
+
+            with self.assertRaises(HTTPException) as missing_approval:
+                add_approval_comment(999999, ApprovalCommentCreate(file_path="app/main.py", comment="orphan"))
+            self.assertEqual(missing_approval.exception.status_code, 404)
+
+            result = remove_approval_comment(approval_id, created.id)
+            self.assertEqual(result, {"deleted": True})
+
+            with self.assertRaises(HTTPException) as missing_comment:
+                remove_approval_comment(approval_id, created.id)
+            self.assertEqual(missing_comment.exception.status_code, 404)
+
+    def test_rejecting_approval_with_comments_appends_task_description(self):
+        from api.main import decide_approval
+        from api.schemas import ApprovalDecision
+        from services.approval_service import create_comment
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Rejection Feedback Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build feature",
+                    description="Original task details.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+                approval = Approval(task_id=task_id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            create_comment(approval_id, "app/main.py", "Add input validation here.")
+
+            decide_approval(approval_id, ApprovalDecision(status="REJECTED", notes="Please revisit."))
+
+            db = SessionLocal()
+            try:
+                updated_task = db.query(Task).filter(Task.id == task_id).first()
+            finally:
+                db.close()
+
+            self.assertEqual(updated_task.status, "NEEDS_CHANGES")
+            self.assertEqual(
+                updated_task.description,
+                "Original task details.\n\n"
+                "Reviewer feedback (per-file):\n"
+                "- app/main.py: Add input validation here.\n\n"
+                "Overall notes: Please revisit.",
+            )
+
+    def test_rejecting_approval_without_comments_or_notes_leaves_description_unchanged(self):
+        from api.main import decide_approval
+        from api.schemas import ApprovalDecision
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="No Feedback Rejection Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build feature",
+                    description="Original task details.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+                approval = Approval(task_id=task_id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            decide_approval(approval_id, ApprovalDecision(status="REJECTED", notes=""))
+
+            db = SessionLocal()
+            try:
+                updated_task = db.query(Task).filter(Task.id == task_id).first()
+            finally:
+                db.close()
+
+            self.assertEqual(updated_task.status, "NEEDS_CHANGES")
+            self.assertEqual(updated_task.description, "Original task details.")
+
 
 if __name__ == "__main__":
     unittest.main()

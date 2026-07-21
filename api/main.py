@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from agents.registry import AGENT_PROFILES
-from api.schemas import ApprovalDecision, BackupRestoreCreate, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectFileSave, ProjectUpdate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, SupportTicketCreate, SupportTicketUpdate, TaskCreate
+from api.schemas import ApprovalCommentCreate, ApprovalDecision, BackupRestoreCreate, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectFileSave, ProjectUpdate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, SupportTicketCreate, SupportTicketUpdate, TaskCreate
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, EmailOutbox, Execution, FinanceEntry, Job, JobEvent, KnowledgeArticle, MetricEntry, Milestone, Opportunity, Project, Setting, SupportTicket, Task
 from database.schema import ensure_schema, migration_status
@@ -23,7 +23,7 @@ from services.git_service import status as git_status
 from services.ai_gateway import gateway_health
 from services.agent_permissions import permission_summary
 from services.approval_routing import reviewer_for_agent, reviewer_label
-from services.approval_service import approval_review_package
+from services.approval_service import approval_review_package, create_comment, delete_comment, format_review_feedback, list_comments_for_approval
 from services.architecture_contract import ensure_project_contract
 from services.backup_service import create_backup, list_backups, restore_backup
 from services.company_report import build_company_digest, save_company_digest
@@ -997,6 +997,22 @@ def approval_review(approval_id: int):
     return result
 
 
+@app.post("/api/approvals/{approval_id}/comments")
+def add_approval_comment(approval_id: int, payload: ApprovalCommentCreate):
+    comment = create_comment(approval_id, payload.file_path, payload.comment)
+    if comment is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    return comment
+
+
+@app.delete("/api/approvals/{approval_id}/comments/{comment_id}")
+def remove_approval_comment(approval_id: int, comment_id: int):
+    deleted = delete_comment(approval_id, comment_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    return {"deleted": True}
+
+
 @app.post("/api/approvals/{approval_id}/decision")
 def decide_approval(approval_id: int, payload: ApprovalDecision):
     status = payload.status.upper()
@@ -1035,6 +1051,12 @@ def decide_approval(approval_id: int, payload: ApprovalDecision):
     approval = TaskService.decide_approval(approval_id, status, payload.notes or "")
     if approval is None:
         raise HTTPException(status_code=404, detail="Approval not found")
+
+    if status != "APPROVED":
+        comments = list_comments_for_approval(approval_id)
+        feedback = format_review_feedback(comments, payload.notes or "")
+        if feedback:
+            TaskService.append_description(approval.task_id, feedback)
 
     TaskService.update_status(approval.task_id, "DONE" if status == "APPROVED" else "NEEDS_CHANGES")
     return approval
