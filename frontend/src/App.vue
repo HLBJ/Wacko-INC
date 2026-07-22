@@ -100,6 +100,10 @@ const state = reactive({
   approvalReview: null,
   approvalNotes: "",
   approvalBusy: null,
+  approvalFileFilter: "",
+  approvalCollapsedFiles: [],
+  approvalCommentDrafts: {},
+  approvalCommentBusy: null,
   qualityReview: null,
   completenessReview: null,
   securityReview: null,
@@ -207,6 +211,23 @@ const internalApprovals = computed(() => state.approvals.filter((approval) => (a
 const latestBuild = computed(() => state.buildRuns[0] || null);
 const runtimeOk = computed(() => Boolean(state.runtime?.ok));
 const approvalDiffSections = computed(() => parseUnifiedDiff(state.approvalReview?.diff?.preview || ""));
+const approvalChangedFiles = computed(() => {
+  const files = state.approvalReview?.diff?.changed_files || [];
+  const query = state.approvalFileFilter.trim().toLowerCase();
+  if (!query) return files;
+  return files.filter((file) => file.toLowerCase().includes(query));
+});
+const approvalCommentsByFile = computed(() => {
+  const grouped = {};
+  for (const comment of state.approvalReview?.comments || []) {
+    if (!grouped[comment.file_path]) grouped[comment.file_path] = [];
+    grouped[comment.file_path].push(comment);
+  }
+  return grouped;
+});
+const approvalVisibleDiffSections = computed(() =>
+  approvalDiffSections.value.filter((section) => approvalChangedFiles.value.includes(section.file))
+);
 const fallbackAgentProfiles = {
   manager: { name: "Manager Agent", title: "Executive Program Director", years_experience: 24 },
   fullstack: { name: "Senior Fullstack Engineer", title: "Principal Fullstack Integrator", years_experience: 25 },
@@ -605,9 +626,43 @@ async function reviewApproval(approvalId) {
   try {
     state.approvalReview = await api(`/api/approvals/${approvalId}/review`);
     state.approvalNotes = state.approvalReview.approval?.decision_notes || "";
+    state.approvalFileFilter = "";
+    state.approvalCollapsedFiles = [];
+    state.approvalCommentDrafts = {};
+    state.approvalCommentBusy = null;
   } finally {
     state.approvalBusy = null;
   }
+}
+
+function toggleApprovalFileCollapsed(file) {
+  const index = state.approvalCollapsedFiles.indexOf(file);
+  if (index === -1) {
+    state.approvalCollapsedFiles.push(file);
+  } else {
+    state.approvalCollapsedFiles.splice(index, 1);
+  }
+}
+
+async function addApprovalComment(approvalId, filePath) {
+  const draft = (state.approvalCommentDrafts[filePath] || "").trim();
+  if (!draft) return;
+  state.approvalCommentBusy = filePath;
+  try {
+    const comment = await api(`/api/approvals/${approvalId}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ file_path: filePath, comment: draft }),
+    });
+    state.approvalReview.comments = [...(state.approvalReview.comments || []), comment];
+    state.approvalCommentDrafts[filePath] = "";
+  } finally {
+    state.approvalCommentBusy = null;
+  }
+}
+
+async function removeApprovalComment(approvalId, commentId) {
+  await api(`/api/approvals/${approvalId}/comments/${commentId}`, { method: "DELETE" });
+  state.approvalReview.comments = (state.approvalReview.comments || []).filter((item) => item.id !== commentId);
 }
 
 async function decideApproval(approvalId, status) {
@@ -621,6 +676,10 @@ async function decideApproval(approvalId, status) {
     showMessage(`Approval #${approvalId} ${label}.`);
     state.approvalReview = null;
     state.approvalNotes = "";
+    state.approvalFileFilter = "";
+    state.approvalCollapsedFiles = [];
+    state.approvalCommentDrafts = {};
+    state.approvalCommentBusy = null;
     await refresh();
   } finally {
     state.approvalBusy = null;
@@ -1482,20 +1541,43 @@ onMounted(() => {
                 <p v-else class="empty">No output files were reported by the latest run.</p>
               </article>
               <article class="review-card">
-                <h4>Git Status</h4>
+                <h4>Changed Files</h4>
                 <p class="muted">{{ state.approvalReview.git?.branch || "No git branch detected" }}</p>
+                <input
+                  v-if="state.approvalReview.diff?.changed_files?.length"
+                  v-model="state.approvalFileFilter"
+                  type="text"
+                  placeholder="Filter changed files..."
+                  class="file-filter-input"
+                />
                 <div class="tag-row">
-                  <span v-for="file in state.approvalReview.diff?.changed_files || []" :key="file">{{ file }}</span>
+                  <button
+                    v-for="file in approvalChangedFiles"
+                    :key="file"
+                    type="button"
+                    class="file-chip"
+                    :class="{ collapsed: state.approvalCollapsedFiles.includes(file) }"
+                    @click="toggleApprovalFileCollapsed(file)"
+                  >
+                    {{ file }}
+                    <span v-if="approvalCommentsByFile[file]?.length" class="comment-count">{{ approvalCommentsByFile[file].length }}</span>
+                  </button>
                 </div>
                 <p v-if="!state.approvalReview.diff?.changed_files?.length" class="empty">{{ state.approvalReview.diff?.message || "No changed files detected." }}</p>
+                <p v-else-if="!approvalChangedFiles.length" class="empty">No changed files match "{{ state.approvalFileFilter }}".</p>
               </article>
               <article class="review-card diff-card">
                 <div class="panel-head compact-head">
                   <h4>Diff Preview</h4>
                   <span v-if="state.approvalReview.diff?.truncated" class="pill warn">Tail hidden</span>
                 </div>
-                <div v-if="approvalDiffSections.length" class="diff-review">
-                  <section v-for="section in approvalDiffSections" :key="section.file" class="diff-section">
+                <div v-if="approvalVisibleDiffSections.length" class="diff-review">
+                  <section
+                    v-for="section in approvalVisibleDiffSections"
+                    :key="section.file"
+                    class="diff-section"
+                    v-show="!state.approvalCollapsedFiles.includes(section.file)"
+                  >
                     <h5>{{ section.file }}</h5>
                     <div class="diff-table">
                       <div class="diff-table-head">Before</div>
@@ -1504,6 +1586,27 @@ onMounted(() => {
                         <pre class="diff-cell" :class="row.type">{{ row.left }}</pre>
                         <pre class="diff-cell" :class="row.type">{{ row.right }}</pre>
                       </template>
+                    </div>
+                    <div class="file-comments">
+                      <div v-for="comment in approvalCommentsByFile[section.file] || []" :key="comment.id" class="comment-item">
+                        <p>{{ comment.comment }}</p>
+                        <button class="secondary" type="button" @click="removeApprovalComment(state.approvalReview.approval.id, comment.id)">Remove</button>
+                      </div>
+                      <div class="comment-form">
+                        <textarea
+                          v-model="state.approvalCommentDrafts[section.file]"
+                          rows="2"
+                          placeholder="Add a comment on this file..."
+                        ></textarea>
+                        <button
+                          class="secondary"
+                          type="button"
+                          :disabled="state.approvalCommentBusy === section.file"
+                          @click="addApprovalComment(state.approvalReview.approval.id, section.file)"
+                        >
+                          Add comment
+                        </button>
+                      </div>
                     </div>
                   </section>
                 </div>

@@ -870,6 +870,76 @@ small {
   font-weight: 800;
 }
 
+.file-filter-input {
+  width: 100%;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.file-chip.collapsed {
+  border-color: var(--line);
+  opacity: 0.6;
+}
+
+.comment-count {
+  border-radius: 999px;
+  padding: 0 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+}
+
+.file-comments {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.comment-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface);
+}
+
+.comment-item p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.comment-form {
+  display: grid;
+  gap: 6px;
+}
+
+.comment-form textarea {
+  width: 100%;
+  resize: vertical;
+}
+
 .alert,
 .toast {
   position: fixed;

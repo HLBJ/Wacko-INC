@@ -88,6 +88,19 @@ class Approval(Base):
     decided_at = Column(DateTime, nullable=True)
 
     task = relationship("Task", back_populates="approvals")
+    comments = relationship("ApprovalComment", back_populates="approval", cascade="all, delete-orphan")
+
+
+class ApprovalComment(Base):
+    __tablename__ = "approval_comments"
+
+    id = Column(Integer, primary_key=True)
+    approval_id = Column(Integer, ForeignKey("approvals.id"), nullable=False)
+    file_path = Column(String, nullable=False)
+    comment = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+
+    approval = relationship("Approval", back_populates="comments")
 
 
 class Execution(Base):

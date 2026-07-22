@@ -101,6 +101,21 @@ class TaskService:
             db.close()
 
     @staticmethod
+    def append_description(task_id, text):
+        db = SessionLocal()
+        try:
+            task = db.query(Task).filter(Task.id == task_id).first()
+            if task is None:
+                return None
+            existing = task.description or ""
+            task.description = f"{existing}\n\n{text}" if existing else text
+            db.commit()
+            db.refresh(task)
+            return task
+        finally:
+            db.close()
+
+    @staticmethod
     def create_run(task_id, agent_name, input_text, branch_name=""):
         db = SessionLocal()
         try:

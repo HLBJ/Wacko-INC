@@ -71,6 +71,11 @@ class ApprovalDecision(BaseModel):
     notes: Optional[str] = ""
 
 
+class ApprovalCommentCreate(BaseModel):
+    file_path: str
+    comment: str
+
+
 class CompanyGoalCreate(BaseModel):
     goal: str
     auto_start: bool = True

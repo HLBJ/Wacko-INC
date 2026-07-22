@@ -21,7 +21,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{test_db.as_posix()}"
 
 from database.schema import ensure_schema
 from database.db import SessionLocal, engine
-from database.models import AgentRun, Approval, BuildRun, Milestone, Project, SupportTicket, Task
+from database.models import AgentRun, Approval, ApprovalComment, BuildRun, Milestone, Project, SupportTicket, Task
 from services.agent_permissions import validate_agent_file_write
 from services.backup_service import create_backup, restore_backup
 from services.file_writer import extract_generated_files, write_agent_output
@@ -1456,6 +1456,284 @@ def health():
         self.assertIsNone(result["error"])
         self.assertEqual(result["task"].assigned_agent, "fullstack")
         self.assertEqual(result["task"].priority, "MEDIUM")
+
+    def test_approval_comment_round_trip_and_cascade_delete(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment Model Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Add comment support", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review comment support", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+
+                db.add(ApprovalComment(approval_id=approval_id, file_path="app/main.py", comment="Looks risky."))
+                db.commit()
+            finally:
+                db.close()
+
+            db = SessionLocal()
+            try:
+                saved_approval = db.query(Approval).filter(Approval.id == approval_id).first()
+                self.assertEqual(len(saved_approval.comments), 1)
+                self.assertEqual(saved_approval.comments[0].file_path, "app/main.py")
+                self.assertEqual(saved_approval.comments[0].comment, "Looks risky.")
+
+                db.delete(saved_approval)
+                db.commit()
+            finally:
+                db.close()
+
+            db = SessionLocal()
+            try:
+                self.assertEqual(db.query(ApprovalComment).filter(ApprovalComment.approval_id == approval_id).count(), 0)
+            finally:
+                db.close()
+
+    def test_task_service_append_description_adds_blank_line_separator(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Append Description Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build widget", description="Original details.")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+            finally:
+                db.close()
+
+            updated = TaskService.append_description(task_id, "Reviewer feedback (per-file):\n- app/main.py: fix this")
+
+            self.assertEqual(
+                updated.description,
+                "Original details.\n\nReviewer feedback (per-file):\n- app/main.py: fix this",
+            )
+
+            self.assertIsNone(TaskService.append_description(999999, "unused"))
+
+    def test_approval_comment_crud_and_feedback_formatting(self):
+        from services.approval_service import create_comment, delete_comment, format_review_feedback, list_comments_for_approval
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment CRUD Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            self.assertIsNone(create_comment(999999, "app/main.py", "orphan comment"))
+
+            first = create_comment(approval_id, "app/main.py", "Missing error handling.")
+            second = create_comment(approval_id, "app/schemas.py", "Field name is unclear.")
+            self.assertIsNotNone(first)
+            self.assertIsNotNone(second)
+
+            comments = list_comments_for_approval(approval_id)
+            self.assertEqual([c.file_path for c in comments], ["app/main.py", "app/schemas.py"])
+
+            feedback = format_review_feedback(comments, "Please address both before resubmitting.")
+            self.assertEqual(
+                feedback,
+                "Reviewer feedback (per-file):\n"
+                "- app/main.py: Missing error handling.\n"
+                "- app/schemas.py: Field name is unclear.\n\n"
+                "Overall notes: Please address both before resubmitting.",
+            )
+
+            self.assertEqual(format_review_feedback([], ""), "")
+
+            self.assertTrue(delete_comment(approval_id, first.id))
+            self.assertFalse(delete_comment(approval_id, first.id))
+            self.assertFalse(delete_comment(approval_id, 999999))
+
+            remaining = list_comments_for_approval(approval_id)
+            self.assertEqual([c.file_path for c in remaining], ["app/schemas.py"])
+
+    def test_approval_review_package_includes_comments(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Review Comments Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="", assigned_agent="backend", status="AWAITING_APPROVAL")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+                db.add(ApprovalComment(approval_id=approval_id, file_path="app/main.py", comment="Check this."))
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.approval_service.audit_python_project", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.audit_project_completeness", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.scan_project_security", return_value={"status": "PASS", "findings": []}), \
+                 patch("services.approval_service.git_status", return_value={"is_repo": False, "status": "", "diff": ""}):
+                from services.approval_service import approval_review_package
+
+                review = approval_review_package(approval_id)
+
+            self.assertEqual(len(review["comments"]), 1)
+            self.assertEqual(review["comments"][0].file_path, "app/main.py")
+
+    def test_approval_comment_endpoints_create_and_delete(self):
+        from api.main import add_approval_comment, remove_approval_comment
+        from api.schemas import ApprovalCommentCreate
+        from fastapi import HTTPException
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Comment Endpoint Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(project_id=project.id, title="Build feature", description="")
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                approval = Approval(task_id=task.id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            created = add_approval_comment(approval_id, ApprovalCommentCreate(file_path="app/main.py", comment="Needs a test."))
+            self.assertEqual(created.file_path, "app/main.py")
+
+            with self.assertRaises(HTTPException) as missing_approval:
+                add_approval_comment(999999, ApprovalCommentCreate(file_path="app/main.py", comment="orphan"))
+            self.assertEqual(missing_approval.exception.status_code, 404)
+
+            result = remove_approval_comment(approval_id, created.id)
+            self.assertEqual(result, {"deleted": True})
+
+            with self.assertRaises(HTTPException) as missing_comment:
+                remove_approval_comment(approval_id, created.id)
+            self.assertEqual(missing_comment.exception.status_code, 404)
+
+    def test_rejecting_approval_with_comments_appends_task_description(self):
+        from api.main import decide_approval
+        from api.schemas import ApprovalDecision
+        from services.approval_service import create_comment
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Rejection Feedback Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build feature",
+                    description="Original task details.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+                approval = Approval(task_id=task_id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            create_comment(approval_id, "app/main.py", "Add input validation here.")
+
+            decide_approval(approval_id, ApprovalDecision(status="REJECTED", notes="Please revisit."))
+
+            db = SessionLocal()
+            try:
+                updated_task = db.query(Task).filter(Task.id == task_id).first()
+            finally:
+                db.close()
+
+            self.assertEqual(updated_task.status, "NEEDS_CHANGES")
+            self.assertEqual(
+                updated_task.description,
+                "Original task details.\n\n"
+                "Reviewer feedback (per-file):\n"
+                "- app/main.py: Add input validation here.\n\n"
+                "Overall notes: Please revisit.",
+            )
+
+    def test_rejecting_approval_without_comments_or_notes_leaves_description_unchanged(self):
+        from api.main import decide_approval
+        from api.schemas import ApprovalDecision
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="No Feedback Rejection Test", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                task = Task(
+                    project_id=project.id,
+                    title="Build feature",
+                    description="Original task details.",
+                    assigned_agent="backend",
+                    status="AWAITING_APPROVAL",
+                )
+                db.add(task)
+                db.commit()
+                db.refresh(task)
+                task_id = task.id
+                approval = Approval(task_id=task_id, title="Review feature", reason="")
+                db.add(approval)
+                db.commit()
+                db.refresh(approval)
+                approval_id = approval.id
+            finally:
+                db.close()
+
+            decide_approval(approval_id, ApprovalDecision(status="REJECTED", notes=""))
+
+            db = SessionLocal()
+            try:
+                updated_task = db.query(Task).filter(Task.id == task_id).first()
+            finally:
+                db.close()
+
+            self.assertEqual(updated_task.status, "NEEDS_CHANGES")
+            self.assertEqual(updated_task.description, "Original task details.")
 
 
 if __name__ == "__main__":
