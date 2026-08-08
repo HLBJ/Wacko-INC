@@ -1,0 +1,25 @@
+{
+  "key": "auto",
+  "name": "Auto Select",
+  "description": "Let the Manager choose the best structure from the goal.",
+  "seed_files": {},
+  "layers": {
+    "application": "Follow the existing project structure and document any new layers."
+  },
+  "ownership": {
+    "backend": ["backend/API/service files"],
+    "database": ["schema/database files"],
+    "frontend": ["UI/client files"]
+  },
+  "role_extensions": {
+    "frontend": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue"],
+    "backend": [".cs", ".csproj", ".json", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"],
+    "fullstack": [".cs", ".csproj", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".toml", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
+    "database": [".cs", ".json", ".md", ".py", ".sql", ".txt"],
+    "security": [".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
+    "testing": [".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
+    "marketing": [".css", ".html", ".json", ".md", ".txt"],
+    "support": [".json", ".md", ".txt"]
+  },
+  "toolchain_check": null
+}

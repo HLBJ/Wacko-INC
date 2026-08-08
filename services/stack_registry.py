@@ -46,3 +46,16 @@ def list_stacks(stacks_dir: Path | None = None) -> dict:
 
 def get_stack(key: str, stacks_dir: Path | None = None) -> dict | None:
     return load_stacks(stacks_dir).get(key)
+
+
+def detect_stack_from_path(project_dir: str) -> str:
+    root = Path(project_dir)
+    if (root / "backend" / "app" / "main.py").exists() and (root / "frontend" / "package.json").exists():
+        return "fastapi-vue"
+    if (root / "requirements.txt").exists() or (root / "app" / "main.py").exists():
+        return "fastapi"
+    if (root / "package.json").exists():
+        return "vue"
+    if any(root.rglob("*.csproj")) or (root / "src" / "Program.cs").exists():
+        return "dotnet-api"
+    return "unknown"

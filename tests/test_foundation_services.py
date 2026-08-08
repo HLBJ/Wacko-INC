@@ -1763,6 +1763,37 @@ def health():
             self.assertEqual(stack_registry.get_stack("widget", stacks_dir)["key"], "widget")
             self.assertIsNone(stack_registry.get_stack("missing", stacks_dir))
 
+    def test_detect_stack_from_path_matches_builtin_fingerprints(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+
+            fastapi_dir = root / "fastapi_project"
+            (fastapi_dir / "app").mkdir(parents=True)
+            (fastapi_dir / "app" / "main.py").write_text("", encoding="utf-8")
+            self.assertEqual(stack_registry.detect_stack_from_path(str(fastapi_dir)), "fastapi")
+
+            vue_dir = root / "vue_project"
+            vue_dir.mkdir()
+            (vue_dir / "package.json").write_text("{}", encoding="utf-8")
+            (vue_dir / "index.html").write_text("", encoding="utf-8")
+            self.assertEqual(stack_registry.detect_stack_from_path(str(vue_dir)), "vue")
+
+            fullstack_dir = root / "fastapi_vue_project"
+            (fullstack_dir / "backend" / "app").mkdir(parents=True)
+            (fullstack_dir / "backend" / "app" / "main.py").write_text("", encoding="utf-8")
+            (fullstack_dir / "frontend").mkdir()
+            (fullstack_dir / "frontend" / "package.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(stack_registry.detect_stack_from_path(str(fullstack_dir)), "fastapi-vue")
+
+            dotnet_dir = root / "dotnet_project"
+            (dotnet_dir / "src").mkdir(parents=True)
+            (dotnet_dir / "src" / "Program.cs").write_text("", encoding="utf-8")
+            self.assertEqual(stack_registry.detect_stack_from_path(str(dotnet_dir)), "dotnet-api")
+
+            empty_dir = root / "unknown_project"
+            empty_dir.mkdir()
+            self.assertEqual(stack_registry.detect_stack_from_path(str(empty_dir)), "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
