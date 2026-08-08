@@ -12,6 +12,7 @@ class Project(Base):
     name = Column(String)
     description = Column(Text)
     project_path = Column(Text, default="")
+    stack = Column(String, default="")
     status = Column(String, default="ACTIVE")
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)

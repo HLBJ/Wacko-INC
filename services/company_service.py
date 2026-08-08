@@ -190,6 +190,7 @@ def submit_company_goal(
         plan["project_name"],
         plan["project_description"],
         project_path=template_result["project_dir"],
+        stack=template_result["stack"],
     )
     ensure_project_roadmap(project.id)
 

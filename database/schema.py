@@ -33,6 +33,17 @@ MIGRATIONS = [
             "TEXT DEFAULT ''",
         ),
     },
+    {
+        "id": "0004_project_stack",
+        "description": "Add the confirmed project stack key for pluggable stack permissions.",
+        "apply": lambda connection, inspector: add_column_if_missing(
+            connection,
+            inspector,
+            "projects",
+            "stack",
+            "VARCHAR DEFAULT ''",
+        ),
+    },
 ]
 
 

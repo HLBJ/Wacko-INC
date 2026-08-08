@@ -5,13 +5,14 @@ from database.models import AgentRun, Approval, BuildRun, EmailOutbox, FinanceEn
 class ProjectService:
 
     @staticmethod
-    def create_project(name, description, project_path: str = ""):
+    def create_project(name, description, project_path: str = "", stack: str = ""):
         db = SessionLocal()
         try:
             project = Project(
                 name=name,
                 description=description,
                 project_path=project_path or "",
+                stack=stack or "",
                 status="ACTIVE"
             )
             db.add(project)

@@ -25,6 +25,7 @@ from database.models import AgentRun, Approval, ApprovalComment, BuildRun, Miles
 from services.agent_permissions import validate_agent_file_write
 from services.backup_service import create_backup, restore_backup
 from services.file_writer import extract_generated_files, write_agent_output
+from services.company_service import submit_company_goal
 from services.opportunity_service import create_opportunity, list_opportunities, score_opportunity
 from services.project_completeness import audit_project_completeness, validate_task_file_output
 from services.project_file_service import read_project_file, write_project_file
@@ -1882,6 +1883,26 @@ def health():
             {"application": "Follow the existing project structure and document any new layers."},
         )
         self.assertEqual(unknown_contract["ownership"]["frontend"], ["UI/client files"])
+
+    def test_create_project_persists_stack_and_defaults_to_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = ProjectService.create_project("Stack Test", "", project_path=temp_dir, stack="fastapi")
+            self.assertEqual(project.stack, "fastapi")
+
+            default_project = ProjectService.create_project("Stack Default Test", "", project_path=temp_dir)
+            self.assertEqual(default_project.stack, "")
+
+    def test_submit_company_goal_persists_confirmed_stack_on_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch("services.company_service.create_manager_plan", return_value={
+                "project_name": "Stack Flow Test",
+                "project_description": "A test project.",
+                "manager_summary": "Summary.",
+                "tasks": [],
+            }):
+                result = submit_company_goal("Build a REST API", auto_start=False, output_dir=temp_dir, stack="fastapi")
+
+            self.assertEqual(result["project"].stack, "fastapi")
 
 
 if __name__ == "__main__":
