@@ -2184,6 +2184,40 @@ def health():
 
         self.assertIn("database_builder", AGENT_DELIVERY_STAGE)
 
+    def test_default_tasks_split_database_into_architect_and_builder(self):
+        from services.company_service import DEFAULT_TASKS
+
+        agents_in_order = [task["assigned_agent"] for task in DEFAULT_TASKS]
+        self.assertIn("database", agents_in_order)
+        self.assertIn("database_builder", agents_in_order)
+        self.assertLess(agents_in_order.index("database"), agents_in_order.index("database_builder"))
+        self.assertLess(agents_in_order.index("database_builder"), agents_in_order.index("fullstack"))
+
+    def test_default_acceptance_criteria_distinguishes_architect_from_builder(self):
+        from services.company_service import default_acceptance_criteria
+
+        architect_criteria = default_acceptance_criteria({
+            "assigned_agent": "database",
+            "title": "Design database schema",
+            "description": "",
+        })
+        self.assertIn("schema design doc names every table", architect_criteria)
+        self.assertNotIn("Real project files", architect_criteria)
+
+        builder_criteria = default_acceptance_criteria({
+            "assigned_agent": "database_builder",
+            "title": "Implement database schema and migrations",
+            "description": "",
+        })
+        self.assertIn("Real project files are created or updated using relative paths.", builder_criteria)
+
+    def test_implementation_coverage_requires_database_builder_not_architect(self):
+        from services.company_service import fallback_tasks_for_goal
+
+        tasks = fallback_tasks_for_goal("Build a generic internal tool")
+        agents = {task["assigned_agent"] for task in tasks}
+        self.assertIn("database_builder", agents)
+
 
 if __name__ == "__main__":
     unittest.main()

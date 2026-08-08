@@ -41,8 +41,14 @@ DEFAULT_TASKS = [
     },
     {
         "title": "Design database schema",
-        "description": "Define tables, relationships, indexes, and migration strategy. Own only data model and persistence deliverables.",
+        "description": "Define the ERD, table relationships, indexing strategy, and migration plan as a written schema design doc. Own only db/schema-design.md.",
         "assigned_agent": "database",
+        "priority": "MEDIUM",
+    },
+    {
+        "title": "Implement database schema and migrations",
+        "description": "Implement the approved schema design as real migration files, ORM models, and seed data. Own only data model and persistence deliverables.",
+        "assigned_agent": "database_builder",
         "priority": "MEDIUM",
     },
     {
@@ -180,8 +186,10 @@ def default_acceptance_criteria(task: dict) -> str:
         "The output addresses the task details without taking over another specialist lane.",
         "A concise handoff names files changed, assumptions, risks, and validation steps.",
     ]
-    if agent in {"frontend", "backend", "database", "fullstack"}:
+    if agent in {"frontend", "backend", "database_builder", "fullstack"}:
         criteria.append("Real project files are created or updated using relative paths.")
+    if agent == "database":
+        criteria.append("The schema design doc names every table, relationship, and index decision, with no implementation code.")
     if agent == "designer":
         criteria.append("Mockups are real, openable HTML/CSS files under design/mockups/, not placeholder text or descriptions of what a mockup would contain.")
     if agent == "security":
@@ -586,7 +594,7 @@ def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
             enriched.append(fallback)
             assigned.add(agent)
 
-    implementation_agents = {"frontend", "backend", "database"}
+    implementation_agents = {"frontend", "backend", "database_builder"}
     if not assigned.intersection(implementation_agents):
         for fallback in DEFAULT_TASKS:
             if fallback["assigned_agent"] in {"frontend", "backend"}:
