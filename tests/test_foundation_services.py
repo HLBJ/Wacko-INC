@@ -2162,6 +2162,17 @@ def health():
 
         self.assertIn("designer", prompt.lower().split("reporting line:")[1].split(".")[0])
 
+    def test_database_architect_and_builder_permissions_are_split(self):
+        self.assertEqual(validate_agent_file_write("database", "db/schema-design.md", "fastapi")[0], True)
+        self.assertEqual(validate_agent_file_write("database", "app/models.py", "fastapi")[0], False)
+        self.assertEqual(validate_agent_file_write("database", "db/schema-design.md", "dotnet-api")[0], True)
+        self.assertEqual(validate_agent_file_write("database", "src/Program.cs", "dotnet-api")[0], False)
+
+        self.assertEqual(validate_agent_file_write("database_builder", "app/models.py", "fastapi")[0], True)
+        self.assertEqual(validate_agent_file_write("database_builder", "migrations/0001_init.sql", "fastapi")[0], True)
+        self.assertEqual(validate_agent_file_write("database_builder", "src/App.vue", "fastapi-vue")[0], False)
+        self.assertEqual(validate_agent_file_write("database_builder", "DbContext.cs", "dotnet-api")[0], True)
+
 
 if __name__ == "__main__":
     unittest.main()

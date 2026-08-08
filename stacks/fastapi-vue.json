@@ -23,13 +23,15 @@
   },
   "ownership": {
     "backend": ["backend/app/main.py", "backend/app/routes.py", "backend/app/schemas.py", "backend/app/*_service.py", "backend/tests/**"],
-    "database": ["backend/app/database.py", "backend/app/models.py", "backend/migrations/**"],
+    "database": ["db/schema-design.md"],
+    "database_builder": ["backend/app/database.py", "backend/app/models.py", "backend/migrations/**"],
     "frontend": ["frontend/**"],
     "designer": ["design/**"]
   },
   "role_extensions": {
     "backend": [".py", ".json", ".md", ".toml", ".txt", ".yaml", ".yml"],
-    "database": [".py", ".sql", ".md", ".txt", ".json"],
+    "database": [".md"],
+    "database_builder": [".py", ".sql", ".md", ".txt", ".json"],
     "frontend": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue"],
     "fullstack": [".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".toml", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
     "security": [".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],

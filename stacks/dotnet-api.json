@@ -15,13 +15,15 @@
   },
   "ownership": {
     "backend": ["src/**", "tests/**"],
-    "database": ["DbContext", "migrations/**", "entity configurations"],
+    "database": ["db/schema-design.md"],
+    "database_builder": ["DbContext", "migrations/**", "entity configurations"],
     "frontend": ["no frontend ownership unless project adds a UI"],
     "designer": ["design/**"]
   },
   "role_extensions": {
     "backend": [".cs", ".csproj", ".json", ".md", ".toml", ".txt", ".yaml", ".yml"],
-    "database": [".cs", ".sql", ".json", ".md", ".txt"],
+    "database": [".md"],
+    "database_builder": [".cs", ".sql", ".json", ".md", ".txt"],
     "fullstack": [".cs", ".csproj", ".sql", ".json", ".md", ".txt", ".yaml", ".yml"],
     "security": [".cs", ".csproj", ".sql", ".json", ".md", ".txt", ".yaml", ".yml"],
     "testing": [".cs", ".csproj", ".json", ".md", ".txt", ".yaml", ".yml"],

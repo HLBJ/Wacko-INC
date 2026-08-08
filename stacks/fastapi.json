@@ -20,13 +20,15 @@
   },
   "ownership": {
     "backend": ["app/main.py", "app/routes.py", "app/schemas.py", "app/*_service.py", "tests/**"],
-    "database": ["app/database.py", "app/models.py", "migrations/**"],
+    "database": ["db/schema-design.md"],
+    "database_builder": ["app/database.py", "app/models.py", "migrations/**"],
     "frontend": ["static/**", "templates/**", "frontend/**", "src/**"],
     "designer": ["design/**"]
   },
   "role_extensions": {
     "backend": [".py", ".txt", ".md", ".json", ".toml", ".yaml", ".yml"],
-    "database": [".py", ".sql", ".md", ".txt", ".json"],
+    "database": [".md"],
+    "database_builder": [".py", ".sql", ".md", ".txt", ".json"],
     "frontend": [".html", ".css", ".js", ".md", ".json"],
     "fullstack": [".py", ".sql", ".html", ".css", ".js", ".txt", ".md", ".json", ".toml", ".yaml", ".yml"],
     "security": [".py", ".sql", ".html", ".css", ".js", ".json", ".yaml", ".yml", ".md", ".txt"],
