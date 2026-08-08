@@ -18,7 +18,8 @@
   "ownership": {
     "frontend": ["src/**", "index.html", "package.json", "vite.config.*"],
     "backend": ["api client stubs only when required"],
-    "database": ["no database ownership unless project adds a backend"]
+    "database": ["no database ownership unless project adds a backend"],
+    "designer": ["design/**"]
   },
   "role_extensions": {
     "frontend": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue"],
@@ -26,7 +27,8 @@
     "security": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue", ".txt"],
     "testing": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".txt"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
-    "support": [".json", ".md", ".txt"]
+    "support": [".json", ".md", ".txt"],
+    "designer": [".md", ".html", ".css"]
   },
   "toolchain_check": {
     "command": "node",

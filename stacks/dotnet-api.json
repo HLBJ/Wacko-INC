@@ -16,7 +16,8 @@
   "ownership": {
     "backend": ["src/**", "tests/**"],
     "database": ["DbContext", "migrations/**", "entity configurations"],
-    "frontend": ["no frontend ownership unless project adds a UI"]
+    "frontend": ["no frontend ownership unless project adds a UI"],
+    "designer": ["design/**"]
   },
   "role_extensions": {
     "backend": [".cs", ".csproj", ".json", ".md", ".toml", ".txt", ".yaml", ".yml"],
@@ -25,7 +26,8 @@
     "security": [".cs", ".csproj", ".sql", ".json", ".md", ".txt", ".yaml", ".yml"],
     "testing": [".cs", ".csproj", ".json", ".md", ".txt", ".yaml", ".yml"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
-    "support": [".json", ".md", ".txt"]
+    "support": [".json", ".md", ".txt"],
+    "designer": [".md", ".html", ".css"]
   },
   "toolchain_check": {
     "command": "dotnet",

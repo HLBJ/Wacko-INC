@@ -2033,6 +2033,29 @@ def health():
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(raised.exception.detail, "Install a JDK.")
 
+    def test_designer_permissions_are_stack_independent(self):
+        for stack_key in ("fastapi", "vue", "fastapi-vue", "dotnet-api", "auto"):
+            self.assertEqual(
+                validate_agent_file_write("designer", "design/spec.md", stack_key)[0],
+                True,
+                f"designer should be able to write design/spec.md under {stack_key}",
+            )
+            self.assertEqual(
+                validate_agent_file_write("designer", "design/mockups/login.html", stack_key)[0],
+                True,
+                f"designer should be able to write design/mockups/*.html under {stack_key}",
+            )
+            self.assertEqual(
+                validate_agent_file_write("designer", "src/App.vue", stack_key)[0],
+                False,
+                f"designer should not be able to write .vue files under {stack_key}",
+            )
+            self.assertEqual(
+                validate_agent_file_write("designer", "app/main.py", stack_key)[0],
+                False,
+                f"designer should not be able to write .py files under {stack_key}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

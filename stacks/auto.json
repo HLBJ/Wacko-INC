@@ -9,7 +9,8 @@
   "ownership": {
     "backend": ["backend/API/service files"],
     "database": ["schema/database files"],
-    "frontend": ["UI/client files"]
+    "frontend": ["UI/client files"],
+    "designer": ["design/**"]
   },
   "role_extensions": {
     "frontend": [".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue"],
@@ -19,7 +20,8 @@
     "security": [".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
     "testing": [".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
-    "support": [".json", ".md", ".txt"]
+    "support": [".json", ".md", ".txt"],
+    "designer": [".md", ".html", ".css"]
   },
   "toolchain_check": null
 }

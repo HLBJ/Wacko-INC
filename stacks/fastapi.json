@@ -21,7 +21,8 @@
   "ownership": {
     "backend": ["app/main.py", "app/routes.py", "app/schemas.py", "app/*_service.py", "tests/**"],
     "database": ["app/database.py", "app/models.py", "migrations/**"],
-    "frontend": ["static/**", "templates/**", "frontend/**", "src/**"]
+    "frontend": ["static/**", "templates/**", "frontend/**", "src/**"],
+    "designer": ["design/**"]
   },
   "role_extensions": {
     "backend": [".py", ".txt", ".md", ".json", ".toml", ".yaml", ".yml"],
@@ -31,7 +32,8 @@
     "security": [".py", ".sql", ".html", ".css", ".js", ".json", ".yaml", ".yml", ".md", ".txt"],
     "testing": [".py", ".md", ".txt", ".json"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
-    "support": [".json", ".md", ".txt"]
+    "support": [".json", ".md", ".txt"],
+    "designer": [".md", ".html", ".css"]
   },
   "toolchain_check": {
     "command": "python",
