@@ -238,6 +238,7 @@ const fallbackAgentProfiles = {
   testing: { name: "Testing Agent", title: "Principal QA Architect", years_experience: 22 },
   marketing: { name: "Marketing Agent", title: "Principal Growth Strategist", years_experience: 21 },
   support: { name: "Support Agent", title: "Principal Customer Support Lead", years_experience: 21 },
+  designer: { name: "Designer Agent", title: "Principal Product Designer", years_experience: 22 },
 };
 const agentHierarchy = computed(() => [
   {
@@ -253,7 +254,7 @@ const agentHierarchy = computed(() => [
   {
     label: agentRoleLabel("fullstack"),
     description: "Approves specialist engineering work before it reaches Manager review.",
-    agents: ["frontend", "backend", "database", "security", "testing", "support"].map(agentRoleLabel),
+    agents: ["frontend", "backend", "database", "security", "testing", "support", "designer"].map(agentRoleLabel),
   },
 ]);
 

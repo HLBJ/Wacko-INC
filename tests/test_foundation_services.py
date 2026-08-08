@@ -2112,6 +2112,25 @@ def health():
 
         self.assertIn("designer", DEFAULT_PREFLIGHT_ROLES)
 
+    def test_agent_prompt_reporting_line_names_designer(self):
+        from agents.registry import get_agent
+        from services.orchestrator import build_agent_prompt
+
+        prompt = build_agent_prompt(
+            "Build the login screen mockup",
+            "Design the layout and produce an HTML mockup.",
+            "- Mockup is a real HTML file.",
+            get_agent("designer"),
+            "C:/Project/Example",
+            "No context.",
+            "No memory.",
+            "No handoffs.",
+            "Use FastAPI.",
+            "fastapi",
+        )
+
+        self.assertIn("designer", prompt.lower().split("reporting line:")[1].split(".")[0])
+
 
 if __name__ == "__main__":
     unittest.main()
