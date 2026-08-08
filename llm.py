@@ -15,6 +15,7 @@ MODEL_ROLE_ALIASES = {
     "backend": "developer",
     "database": "developer",
     "fullstack": "developer",
+    "designer": "developer",
     "marketing": "manager",
     "support": "manager",
 }
@@ -26,6 +27,7 @@ DEFAULT_PREFLIGHT_ROLES = [
     "backend",
     "database",
     "fullstack",
+    "designer",
     "reviewer",
     "security",
     "testing",
@@ -150,6 +152,7 @@ def model_preflight(required_roles: list[str] | None = None) -> dict:
         "backend": "qwen2.5-coder:3b",
         "database": "qwen2.5-coder:3b",
         "fullstack": "qwen2.5-coder:3b",
+        "designer": "qwen2.5-coder:3b",
         "reviewer": "qwen2.5:3b",
         "security": "qwen2.5-coder:3b",
         "testing": "qwen2.5-coder:3b",

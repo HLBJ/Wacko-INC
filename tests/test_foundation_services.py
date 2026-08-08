@@ -2104,6 +2104,14 @@ def health():
         })
         self.assertIn("design/mockups/", criteria)
 
+    def test_designer_model_resolves_through_developer_alias(self):
+        from llm import DEFAULT_PREFLIGHT_ROLES, model_for
+
+        with patch("llm._settings", return_value={"ollama_developer_model": "qwen2.5-coder:3b"}):
+            self.assertEqual(model_for("designer", "fallback-model"), "qwen2.5-coder:3b")
+
+        self.assertIn("designer", DEFAULT_PREFLIGHT_ROLES)
+
 
 if __name__ == "__main__":
     unittest.main()
