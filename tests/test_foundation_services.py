@@ -2218,6 +2218,14 @@ def health():
         agents = {task["assigned_agent"] for task in tasks}
         self.assertIn("database_builder", agents)
 
+    def test_database_builder_model_resolves_through_developer_alias(self):
+        from llm import DEFAULT_PREFLIGHT_ROLES, model_for
+
+        with patch("llm._settings", return_value={"ollama_developer_model": "qwen2.5-coder:3b"}):
+            self.assertEqual(model_for("database_builder", "fallback-model"), "qwen2.5-coder:3b")
+
+        self.assertIn("database_builder", DEFAULT_PREFLIGHT_ROLES)
+
 
 if __name__ == "__main__":
     unittest.main()
