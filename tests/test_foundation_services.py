@@ -1794,6 +1794,50 @@ def health():
             empty_dir.mkdir()
             self.assertEqual(stack_registry.detect_stack_from_path(str(empty_dir)), "unknown")
 
+    def test_check_toolchain_reports_missing_command_and_skips_when_absent(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            stacks_dir = Path(temp_dir)
+            (stacks_dir / "no-check.json").write_text(json.dumps({
+                "key": "no-check",
+                "name": "No Check Stack",
+                "description": "Needs no toolchain.",
+                "role_extensions": {"backend": [".txt"]},
+            }), encoding="utf-8")
+            (stacks_dir / "missing-tool.json").write_text(json.dumps({
+                "key": "missing-tool",
+                "name": "Missing Tool Stack",
+                "description": "Needs a tool that is not installed.",
+                "role_extensions": {"backend": [".txt"]},
+                "toolchain_check": {
+                    "command": "definitely-not-a-real-command-xyz",
+                    "args": ["--version"],
+                    "install_hint": "Install the definitely-not-a-real-command-xyz CLI.",
+                },
+            }), encoding="utf-8")
+            (stacks_dir / "installed-tool.json").write_text(json.dumps({
+                "key": "installed-tool",
+                "name": "Installed Tool Stack",
+                "description": "Needs Python, which is installed in this test environment.",
+                "role_extensions": {"backend": [".py"]},
+                "toolchain_check": {"command": "python", "args": ["--version"], "install_hint": "Install Python."},
+            }), encoding="utf-8")
+
+            ok, message = stack_registry.check_toolchain("no-check", stacks_dir=stacks_dir)
+            self.assertTrue(ok)
+            self.assertEqual(message, "")
+
+            ok, message = stack_registry.check_toolchain("missing-tool", stacks_dir=stacks_dir)
+            self.assertFalse(ok)
+            self.assertIn("definitely-not-a-real-command-xyz", message)
+
+            ok, message = stack_registry.check_toolchain("installed-tool", stacks_dir=stacks_dir)
+            self.assertTrue(ok)
+            self.assertEqual(message, "")
+
+            error = stack_registry.ToolchainUnavailableError("Install X.")
+            self.assertEqual(error.message, "Install X.")
+            self.assertEqual(str(error), "Install X.")
+
 
 if __name__ == "__main__":
     unittest.main()

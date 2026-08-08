@@ -1,5 +1,6 @@
 import json
 import logging
+import subprocess
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -59,3 +60,34 @@ def detect_stack_from_path(project_dir: str) -> str:
     if any(root.rglob("*.csproj")) or (root / "src" / "Program.cs").exists():
         return "dotnet-api"
     return "unknown"
+
+
+def check_toolchain(stack_key: str, stacks_dir: Path | None = None) -> tuple[bool, str]:
+    stack = get_stack(stack_key, stacks_dir)
+    if stack is None:
+        return True, ""
+
+    checks = stack.get("toolchain_check")
+    if not checks:
+        return True, ""
+    if isinstance(checks, dict):
+        checks = [checks]
+
+    failures = []
+    for check in checks:
+        command = check.get("command")
+        args = check.get("args", [])
+        try:
+            subprocess.run([command, *args], timeout=5, capture_output=True, check=True)
+        except (OSError, subprocess.SubprocessError):
+            failures.append(check.get("install_hint") or f"Install {command} and ensure it is on PATH.")
+
+    if failures:
+        return False, "\n".join(failures)
+    return True, ""
+
+
+class ToolchainUnavailableError(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
