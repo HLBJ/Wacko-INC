@@ -1156,7 +1156,6 @@ def health():
         self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
         self.assertEqual(role_from_prompt("You are the Frontend Agent in Wacko Inc."), "frontend")
         self.assertEqual(role_from_prompt("You are the Database Builder Agent in Wacko Inc."), "database_builder")
-        self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
         self.assertEqual(role_from_prompt("You are the Designer Agent in Wacko Inc."), "designer")
 
         prompt = structured_file_change_prompt("fullstack", "Integrate the release.")

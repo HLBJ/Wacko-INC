@@ -83,7 +83,7 @@ def choose_fix_agent(
     if stack in {"vue"} or "npm" in command or "vite" in combined or "frontend/" in combined or ".vue" in combined:
         return "frontend"
     if any(token in combined for token in ["database.py", "models.py", "migration", "sqlalchemy", "dbcontext", "schema", "jsonb", "get_db"]):
-        return "database"
+        return "database_builder"
     if "pytest" in command and not any(token in combined for token in ["importerror", "modulenotfounderror", "attributeerror", "app/", "backend/app/"]):
         return "testing"
     if any(token in combined for token in ["test_", "assert ", "fixture"]):

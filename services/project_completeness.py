@@ -46,7 +46,7 @@ STACK_EXPECTATIONS = {
     },
 }
 
-IMPLEMENTATION_AGENTS = {"frontend", "backend", "database", "testing", "security"}
+IMPLEMENTATION_AGENTS = {"frontend", "backend", "database_builder", "testing", "security"}
 IMPLEMENTATION_TERMS = {
     "build", "create", "implement", "update", "fix", "add", "write", "develop", "api", "ui",
     "frontend", "backend", "database", "schema", "test", "component", "endpoint", "model",

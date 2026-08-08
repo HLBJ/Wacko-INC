@@ -302,3 +302,141 @@ All seven fixes were committed together with message:
 ```
 fix: close Designer role roster gaps found in final review (fallback tasks, project overview, permissions, manager prompt, docs)
 ```
+
+---
+
+# Final Whole-Branch Review — Database/Database Builder Split Fix Report
+
+Branch: `worktree-database-architect-builder-split`
+Date: 2026-08-08
+
+This section covers the six fixes applied in response to the final
+whole-branch code review of the database architect/builder split plan
+(`docs/superpowers/plans/2026-08-08-database-architect-builder-split-plan.md`).
+This is a recurring "hidden hardcoded roster duplicate" class of bug that has
+now surfaced on all three of this project's recent role-related branches
+(language-agnostic stacks, designer agent role, and now this one) despite the
+plan explicitly trying to catch every instance up front.
+
+## Fix 1 (Critical): build-repair loop assigned real code fixes to the design-only `database` role
+
+**Problem:** `services/build_service.py`'s `choose_fix_agent` returned
+`"database"` when a build failure's output/command/quality/security text
+contained tokens like `"database.py"`, `"models.py"`, `"migration"`,
+`"sqlalchemy"`, `"dbcontext"`, `"schema"`, `"jsonb"`, or `"get_db"`. Whatever
+this function returns is assigned a real repair task requiring `.py`/`.cs`
+file edits. Since `database`'s file-write permissions are `.md`-only in every
+stack (from an earlier task in this same plan), any build failure touching
+schema/ORM code was assigned to an agent permission-blocked from fixing
+it — dead-ending the entire schema/ORM build-repair path.
+
+**Fix:** Changed the `return "database"` in that branch to
+`return "database_builder"`.
+
+Also updated the two `BUILD_REPAIR_PREFLIGHT_ROLES` lists that preflight-check
+models for whichever agents `choose_fix_agent` can return, adding
+`"database_builder"` right after `"database"`:
+- `api/main.py` line 56
+- `services/autopilot_service.py` line 12
+
+## Fix 2 (Important): `services/project_overview.py`'s "has real implementation" check still used `database`
+
+`implementation_present = bool(set(assigned_agents) & {"frontend", "backend", "database"})`
+was the same class of bug already fixed elsewhere in this plan for
+`services/company_service.py`'s `implementation_agents` — a plan whose only
+assigned agent is the design-only `database` role incorrectly read as having
+real implementation coverage, while a plan with `database_builder` (and no
+frontend/backend) incorrectly read as NOT having implementation coverage.
+
+**Fix:** Changed the set to `{"frontend", "backend", "database_builder"}`.
+
+## Fix 3 (Important): `services/project_completeness.py`'s `IMPLEMENTATION_AGENTS` still used `database`
+
+`IMPLEMENTATION_AGENTS = {"frontend", "backend", "database", "testing", "security"}`
+meant `database_builder` tasks weren't counted as implementation at all here.
+
+**Fix:** Swapped `"database"` for `"database_builder"` in this set.
+
+## Fix 4 (Important): `services/architecture_contract.py`'s `FALLBACK_OWNERSHIP` still told agents `database` owns implementation files
+
+This is a fourth, independent copy of the ownership map (used for
+unknown/fallback stacks) that gets written into a project's `ARCHITECTURE.md`
+contract, so for any unrecognized stack, agents were told `database` owns
+`"schema/database files"`, contradicting the actual permissions (`.md` only)
+enforced elsewhere.
+
+**Fix:** Changed `FALLBACK_OWNERSHIP` to match the pattern already used in
+`stacks/auto.json` (the built-in fallback stack definition):
+
+```python
+FALLBACK_OWNERSHIP = {
+    "backend": ["backend/API/service files"],
+    "database": ["db/schema-design.md"],
+    "database_builder": ["schema/database files"],
+    "frontend": ["UI/client files"],
+}
+```
+
+## Fix 5 (Important): the Manager's own planning prompt still told the LLM to assign implementation work to `database`
+
+Two rule lines inside the Manager planning prompts in
+`services/company_service.py` still said to assign real implementation work
+to the design-only `database` role:
+- "Assign backend API, email, database, authentication, and third-party
+  integration work to backend or database agents, not frontend."
+- "Assign implementation changes to frontend, backend, or database agents."
+
+An earlier task in this same plan already updated this prompt's agent-enum
+and its separate reporting-line sentence to include `database_builder`, but
+missed these two directive lines.
+
+**Fix:** Changed `database agents` → `database_builder agents` in both
+lines, keeping `frontend`/`backend` unchanged.
+
+## Fix 6 (Minor): redundant duplicate assertion and missing health-check entry
+
+1. `tests/test_foundation_services.py`'s
+   `test_fullstack_generation_uses_integration_role_rules` had the same
+   assertion (`role_from_prompt("You are the Database Agent in Wacko Inc."),
+   "database"`) duplicated. Removed the redundant second occurrence.
+2. `services/ai_gateway.py`'s `gateway_health()` `models` dict listed
+   `database` but not `database_builder` for display purposes (both use the
+   same underlying model tier). Added a `database_builder` entry alongside
+   the existing `database` entry, using the same `model_for(...,
+   "qwen2.5-coder:3b")` pattern.
+
+## Verification
+
+**Fix 1 targeted check:**
+
+```
+$ python -c "
+from services.build_service import choose_fix_agent
+agent = choose_fix_agent('fastapi', {'output': 'sqlalchemy.exc.OperationalError in models.py', 'command': 'pytest'}, None, None)
+print('choose_fix_agent for a models.py failure:', agent)
+assert agent == 'database_builder', f'expected database_builder, got {agent}'
+print('OK')
+"
+choose_fix_agent for a models.py failure: database_builder
+OK
+```
+
+**Full suite:**
+
+```
+$ python -W "ignore:The default datetime adapter is deprecated:DeprecationWarning" -m unittest discover -s tests
+
+Ran 84 tests in 1.385s
+
+OK
+```
+
+No failures; the known intermittent `test_database_backup_restore_rolls_back_local_state` flake did not occur on this run.
+
+## Commit
+
+All six fixes were committed together with message:
+
+```
+fix: route build-repair and implementation-coverage checks to database_builder, not the design-only database role
+```

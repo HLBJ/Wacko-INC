@@ -9,7 +9,7 @@ from services.system_blueprint import ensure_project_blueprint
 from services.task_service import agent_roles_for_project_tasks
 
 
-BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "security", "testing"]
+BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "database_builder", "security", "testing"]
 
 
 def _release_summary(project_id: int) -> dict:

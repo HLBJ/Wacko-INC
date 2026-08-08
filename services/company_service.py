@@ -386,7 +386,7 @@ Rules:
 - Senior Fullstack Engineer and Marketing report to Manager for internal approvals.
 - Manager should only ask the CEO to approve plans, strategy, major scope decisions, and release/business decisions.
 - Implementation tasks must update the seeded project structure instead of inventing unrelated folders.
-- Assign backend API, email, database, authentication, and third-party integration work to backend or database agents, not frontend.
+- Assign backend API, email, database, authentication, and third-party integration work to backend or database_builder agents, not frontend.
 - Assign frontend only when the task creates or changes actual UI/client files.
 - Avoid multiple agents rewriting the same shared file unless the task says how their changes should fit together.
 - Do not ask the CEO to manually create tasks.
@@ -435,7 +435,7 @@ Schema:
 
 Rules:
 - Prefer update tasks over greenfield creation tasks.
-- Assign implementation changes to frontend, backend, or database agents.
+- Assign implementation changes to frontend, backend, or database_builder agents.
 - Split requested work across the smallest useful set of distinct specialists.
 - Every agent on the roster has more than 20 years of experience; assign senior-level ownership, not generic helper chores.
 - Include testing and security review tasks when code changes are requested.

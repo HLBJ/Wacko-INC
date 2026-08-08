@@ -483,7 +483,7 @@ def _specialist_split(tasks: list[Task]) -> dict:
         agent for agent in ("fullstack", "security", "testing")
         if agent not in assigned_agents
     ]
-    implementation_present = bool(set(assigned_agents) & {"frontend", "backend", "database"})
+    implementation_present = bool(set(assigned_agents) & {"frontend", "backend", "database_builder"})
     software_split_ready = implementation_present and not missing_core_agents
     runnable_tasks = [
         task for task in tasks

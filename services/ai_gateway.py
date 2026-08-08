@@ -41,6 +41,7 @@ def gateway_health() -> dict[str, Any]:
             "frontend": model_for("frontend", "qwen2.5-coder:3b"),
             "backend": model_for("backend", "qwen2.5-coder:3b"),
             "database": model_for("database", "qwen2.5-coder:3b"),
+            "database_builder": model_for("database_builder", "qwen2.5-coder:3b"),
             "fullstack": model_for("fullstack", "qwen2.5-coder:3b"),
             "reviewer": model_for("reviewer", "qwen2.5:3b"),
             "security": model_for("security", "qwen2.5-coder:3b"),

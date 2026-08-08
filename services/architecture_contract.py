@@ -15,7 +15,8 @@ FALLBACK_LAYERS = {
 }
 FALLBACK_OWNERSHIP = {
     "backend": ["backend/API/service files"],
-    "database": ["schema/database files"],
+    "database": ["db/schema-design.md"],
+    "database_builder": ["schema/database files"],
     "frontend": ["UI/client files"],
 }
 
