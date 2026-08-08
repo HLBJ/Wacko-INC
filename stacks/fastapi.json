@@ -21,7 +21,7 @@
   "ownership": {
     "backend": ["app/main.py", "app/routes.py", "app/schemas.py", "app/*_service.py", "tests/**"],
     "database": ["app/database.py", "app/models.py", "migrations/**"],
-    "frontend": ["static/**", "templates/**"]
+    "frontend": ["static/**", "templates/**", "frontend/**", "src/**"]
   },
   "role_extensions": {
     "backend": [".py", ".txt", ".md", ".json", ".toml", ".yaml", ".yml"],

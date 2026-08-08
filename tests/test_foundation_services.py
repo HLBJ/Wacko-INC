@@ -1779,8 +1779,8 @@ def health():
             self.assertEqual(stack_registry.detect_stack_from_path(str(vue_dir)), "vue")
 
             fullstack_dir = root / "fastapi_vue_project"
-            (fullstack_dir / "backend" / "app").mkdir(parents=True)
-            (fullstack_dir / "backend" / "app" / "main.py").write_text("", encoding="utf-8")
+            (fullstack_dir / "backend").mkdir(parents=True)
+            (fullstack_dir / "backend" / "requirements.txt").write_text("", encoding="utf-8")
             (fullstack_dir / "frontend").mkdir()
             (fullstack_dir / "frontend" / "package.json").write_text("{}", encoding="utf-8")
             self.assertEqual(stack_registry.detect_stack_from_path(str(fullstack_dir)), "fastapi-vue")

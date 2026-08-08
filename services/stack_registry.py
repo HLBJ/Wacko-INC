@@ -50,7 +50,7 @@ def get_stack(key: str, stacks_dir: Path | None = None) -> dict | None:
 
 def detect_stack_from_path(project_dir: str) -> str:
     root = Path(project_dir)
-    if (root / "backend" / "app" / "main.py").exists() and (root / "frontend" / "package.json").exists():
+    if (root / "backend" / "requirements.txt").exists() and (root / "frontend" / "package.json").exists():
         return "fastapi-vue"
     if (root / "requirements.txt").exists() or (root / "app" / "main.py").exists():
         return "fastapi"
