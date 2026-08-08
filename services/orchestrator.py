@@ -3,7 +3,7 @@ import logging
 from agents.registry import get_agent
 from database.db import SessionLocal
 from database.models import Task
-from services.architecture_contract import read_contract_text
+from services.architecture_contract import detect_stack_from_path, read_contract_text
 from services.agent_permissions import format_permission_prompt
 from services.approval_routing import create_routed_approval
 from services.file_writer import resolve_output_dir, write_agent_output
@@ -45,6 +45,7 @@ def run_task(task_id: int, output_dir: str | None = None) -> dict | None:
         stored_project_path = task.project.project_path if task.project else ""
         project_description = task.project.description if task.project else ""
         project_id_val = task.project_id
+        project_stack_val = task.project.stack if task.project else ""
 
     finally:
         db.close()
@@ -61,6 +62,7 @@ def run_task(task_id: int, output_dir: str | None = None) -> dict | None:
     project_memory = read_project_memory(project_dir, project_name)
     recent_handoffs = read_recent_handoffs(project_dir)
     architecture_contract = read_contract_text(project_dir, project_name)
+    stack_key = project_stack_val or detect_stack_from_path(project_dir)
     prompt = build_agent_prompt(
         task_title,
         task_description,
@@ -71,6 +73,7 @@ def run_task(task_id: int, output_dir: str | None = None) -> dict | None:
         project_memory,
         recent_handoffs,
         architecture_contract,
+        stack_key,
     )
     branch_name = ""
     if project_dir:
@@ -93,6 +96,7 @@ def run_task(task_id: int, output_dir: str | None = None) -> dict | None:
                 output=output,
                 output_dir=project_dir,
                 agent_key=task_assigned_agent,
+                stack_key=stack_key,
             )
             logger.info("Agent output written to %s", file_result["note_file"])
         except Exception as write_exc:
@@ -204,6 +208,7 @@ def build_agent_prompt(
     project_memory: str,
     recent_handoffs: str,
     architecture_contract: str,
+    stack_key: str,
 ) -> str:
     capabilities = ", ".join(agent["capabilities"])
     title = agent.get("title", agent["name"])
@@ -255,7 +260,7 @@ Recent handoffs from other agents:
 {recent_handoffs}
 
 Agent write permissions:
-{format_permission_prompt(agent.get("key", agent["name"].lower().split()[0]))}
+{format_permission_prompt(agent.get("key", agent["name"].lower().split()[0]), stack_key)}
 
 {completeness_prompt()}
 

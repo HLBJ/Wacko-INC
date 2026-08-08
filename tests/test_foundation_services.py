@@ -161,6 +161,21 @@ class FoundationServiceTests(unittest.TestCase):
         self.assertEqual(validate_agent_file_write("support", "app/main.py")[0], False)
         self.assertEqual(validate_agent_file_write("support", "docs/known-issue.md")[0], True)
 
+    def test_agent_file_permissions_are_scoped_by_stack(self):
+        self.assertEqual(validate_agent_file_write("backend", "app/main.py", "fastapi")[0], True)
+        self.assertEqual(validate_agent_file_write("backend", "src/App.vue", "fastapi")[0], False)
+        self.assertEqual(validate_agent_file_write("frontend", "src/App.vue", "vue")[0], True)
+        self.assertEqual(validate_agent_file_write("backend", "src/Program.cs", "dotnet-api")[0], True)
+        self.assertEqual(validate_agent_file_write("backend", "src/Program.cs", "fastapi")[0], False)
+
+        allowed, reason = validate_agent_file_write("frontend", "src/App.vue", "fastapi")
+        self.assertFalse(allowed)
+        self.assertIn("fastapi", reason)
+
+        # No stack_key argument still works and matches today's global permission set.
+        self.assertEqual(validate_agent_file_write("frontend", "src/App.vue")[0], True)
+        self.assertEqual(validate_agent_file_write("support", "app/main.py")[0], False)
+
     def test_agent_output_writer_skips_disallowed_files(self):
         output = """
 {"files": [
@@ -184,6 +199,30 @@ class FoundationServiceTests(unittest.TestCase):
             self.assertFalse((Path(temp_dir) / "app" / "main.py").exists())
             self.assertFalse((Path(temp_dir) / ".env").exists())
             self.assertEqual(len(result["skipped_files"]), 2)
+
+    def test_write_agent_output_scopes_generated_files_by_stack(self):
+        output = """
+{"files": [
+  {"path": "app/main.py", "content": "print('hi')"},
+  {"path": "src/App.vue", "content": "<template></template>"}
+]}
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = write_agent_output(
+                "Stack Scoped Test",
+                "Build backend API",
+                "Backend Agent",
+                output,
+                output_dir=temp_dir,
+                agent_key="backend",
+                stack_key="fastapi",
+            )
+
+            self.assertEqual(len(result["generated_files"]), 1)
+            self.assertTrue((Path(temp_dir) / "app" / "main.py").exists())
+            self.assertFalse((Path(temp_dir) / "src" / "App.vue").exists())
+            self.assertEqual(len(result["skipped_files"]), 1)
+            self.assertIn("fastapi", result["skipped_files"][0]["reason"])
 
     def test_agent_output_parser_accepts_common_markdown_file_formats(self):
         output = """
@@ -1032,6 +1071,7 @@ def health():
             "No memory.",
             "No handoffs.",
             "Use FastAPI.",
+            "fastapi",
         )
 
         self.assertIn("Principal Backend Architect", prompt)

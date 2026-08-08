@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from services.stack_registry import DEFAULT_STACK_KEY, get_stack
+
 
 DANGEROUS_NAMES = {
     ".env",
@@ -35,17 +37,7 @@ CODE_EXTENSIONS = {
     ".vue",
 }
 
-ROLE_ALLOWED_EXTENSIONS = {
-    "manager": {".md", ".txt", ".json"},
-    "frontend": {".css", ".html", ".js", ".json", ".jsx", ".md", ".ts", ".tsx", ".vue"},
-    "backend": {".cs", ".csproj", ".json", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"},
-    "fullstack": {".cs", ".csproj", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".toml", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"},
-    "database": {".cs", ".json", ".md", ".py", ".sql", ".txt"},
-    "security": {".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".sql", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"},
-    "testing": {".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"},
-    "marketing": {".css", ".html", ".json", ".md", ".txt"},
-    "support": {".json", ".md", ".txt"},
-}
+MANAGER_EXTENSIONS = {".md", ".txt", ".json"}
 
 ROLE_SUMMARY = {
     "manager": "Planning, requirements, roadmaps, and documentation.",
@@ -65,7 +57,15 @@ def normalized_relative_path(relative_path: str) -> Path:
     return Path(clean)
 
 
-def validate_agent_file_write(agent_key: str, relative_path: str) -> tuple[bool, str]:
+def _allowed_extensions_for(agent_key: str, stack_key: str) -> set[str]:
+    if agent_key == "manager":
+        return MANAGER_EXTENSIONS
+    stack = get_stack(stack_key) or get_stack(DEFAULT_STACK_KEY) or {}
+    extensions = stack.get("role_extensions", {}).get(agent_key)
+    return set(extensions) if extensions else set(MANAGER_EXTENSIONS)
+
+
+def validate_agent_file_write(agent_key: str, relative_path: str, stack_key: str = DEFAULT_STACK_KEY) -> tuple[bool, str]:
     path = normalized_relative_path(relative_path)
     if not str(path).strip() or str(path) == ".":
         return False, "File path is empty."
@@ -80,10 +80,10 @@ def validate_agent_file_write(agent_key: str, relative_path: str) -> tuple[bool,
     if blocked_parts:
         return False, f"Agents may not write into protected folders: {', '.join(sorted(blocked_parts))}."
 
-    allowed_extensions = ROLE_ALLOWED_EXTENSIONS.get(agent_key, ROLE_ALLOWED_EXTENSIONS["manager"])
+    allowed_extensions = _allowed_extensions_for(agent_key, stack_key)
     suffix = path.suffix.lower()
     if suffix and suffix not in allowed_extensions:
-        return False, f"{agent_key} agent is not allowed to write {suffix or 'extensionless'} files."
+        return False, f"{agent_key} agent is not allowed to write {suffix or 'extensionless'} files under the {stack_key} stack."
     if not suffix and agent_key in {"manager", "marketing", "support"}:
         return False, f"{agent_key} agent may only write documentation or structured text artifacts."
 
@@ -93,17 +93,17 @@ def validate_agent_file_write(agent_key: str, relative_path: str) -> tuple[bool,
     return True, "Allowed."
 
 
-def permission_summary(agent_key: str) -> dict:
+def permission_summary(agent_key: str, stack_key: str = DEFAULT_STACK_KEY) -> dict:
     return {
         "scope": ROLE_SUMMARY.get(agent_key, ROLE_SUMMARY["manager"]),
-        "allowed_extensions": sorted(ROLE_ALLOWED_EXTENSIONS.get(agent_key, ROLE_ALLOWED_EXTENSIONS["manager"])),
+        "allowed_extensions": sorted(_allowed_extensions_for(agent_key, stack_key)),
         "protected_paths": sorted(DANGEROUS_PARTS),
         "protected_files": sorted(DANGEROUS_NAMES),
     }
 
 
-def format_permission_prompt(agent_key: str) -> str:
-    summary = permission_summary(agent_key)
+def format_permission_prompt(agent_key: str, stack_key: str = DEFAULT_STACK_KEY) -> str:
+    summary = permission_summary(agent_key, stack_key)
     return (
         f"Write scope: {summary['scope']}\n"
         f"Allowed file extensions: {', '.join(summary['allowed_extensions'])}\n"

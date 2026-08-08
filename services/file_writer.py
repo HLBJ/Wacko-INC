@@ -144,6 +144,7 @@ def write_agent_output(
     output: str,
     output_dir: str | None = None,
     agent_key: str = "manager",
+    stack_key: str = "auto",
 ) -> dict:
     """
     Write an agent's output to disk and return the file path.
@@ -171,7 +172,7 @@ def write_agent_output(
     for relative_path, content in extract_generated_files(output):
         if is_placeholder_path(relative_path):
             continue
-        allowed, reason = validate_agent_file_write(agent_key, relative_path)
+        allowed, reason = validate_agent_file_write(agent_key, relative_path, stack_key)
         if not allowed:
             skipped_files.append({
                 "path": relative_path,
