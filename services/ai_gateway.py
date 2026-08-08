@@ -199,8 +199,12 @@ def structured_file_change_prompt(role: str, task: str, feedback: str | None = N
             "- Keep persistence models, request schemas, and response schemas separated when the framework expects separate layers.\n"
         ),
         "database": (
-            "- You are the Database Agent. Prefer schema, migration, repository, and database setup files.\n"
-            "- Do not replace Pydantic/API schema files with ORM-only models unless you also update every import and route that depends on them.\n"
+            "- You are the Database Agent. Own db/schema-design.md only — write the ERD, table relationships, indexing strategy, and migration plan as a design doc.\n"
+            "- Do not write migration files, ORM models, or any other implementation code; the Database Builder Agent implements your design.\n"
+        ),
+        "database_builder": (
+            "- You are the Database Builder Agent. Prefer schema, migration, repository, and database setup files.\n"
+            "- Implement exactly what db/schema-design.md specifies. Do not replace Pydantic/API schema files with ORM-only models unless you also update every import and route that depends on them.\n"
         ),
         "designer": (
             "- You are the Designer Agent. Own design/spec.md and design/mockups/**.\n"

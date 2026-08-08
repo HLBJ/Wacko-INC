@@ -60,10 +60,21 @@ AGENT_PROFILES = {
         "name": "Database Agent",
         "title": "Principal Data Architect",
         "years_experience": 23,
-        "seniority": "23 years designing relational schemas, migrations, indexing strategies, and durable data contracts.",
-        "task_focus": "Owns schema design, data integrity, query performance, migrations, and persistence tradeoffs.",
-        "description": "Designs schemas, reviews query performance, and plans migrations.",
-        "capabilities": ["SQL Server", "PostgreSQL", "Query optimization", "Schema design"],
+        "seniority": "23 years designing relational schemas, indexing strategies, and durable data contracts.",
+        "task_focus": "Owns schema design, data modeling, indexing strategy, and migration planning as a written design doc.",
+        "description": "Designs schemas and plans migrations as a written design doc; does not implement migration or model files.",
+        "capabilities": ["Schema design", "Data modeling", "Indexing strategy", "Migration planning"],
+        "handler": developer_agent
+    },
+    "database_builder": {
+        "key": "database_builder",
+        "name": "Database Builder Agent",
+        "title": "Principal Database Engineer",
+        "years_experience": 22,
+        "seniority": "22 years implementing migrations, ORM models, indexing, and production database setup.",
+        "task_focus": "Implements the schema design doc as real migration files, ORM models, and seed data.",
+        "description": "Implements migrations, ORM models, and database setup per the architect's design doc.",
+        "capabilities": ["Migrations", "ORM implementation", "Indexing", "Seed data"],
         "handler": developer_agent
     },
     "security": {

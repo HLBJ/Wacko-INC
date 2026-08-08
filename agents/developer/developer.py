@@ -12,6 +12,8 @@ def role_from_prompt(task: str) -> str:
         return "frontend"
     if "you are the backend agent" in identity_text:
         return "backend"
+    if "you are the database builder agent" in identity_text:
+        return "database_builder"
     if "you are the database agent" in identity_text:
         return "database"
     if "you are the senior fullstack engineer" in identity_text or "you are the fullstack agent" in identity_text:

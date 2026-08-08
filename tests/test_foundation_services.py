@@ -1154,6 +1154,8 @@ def health():
         self.assertEqual(role_from_prompt(backend_prompt), "backend")
         self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
         self.assertEqual(role_from_prompt("You are the Frontend Agent in Wacko Inc."), "frontend")
+        self.assertEqual(role_from_prompt("You are the Database Builder Agent in Wacko Inc."), "database_builder")
+        self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
         self.assertEqual(role_from_prompt("You are the Designer Agent in Wacko Inc."), "designer")
 
         prompt = structured_file_change_prompt("fullstack", "Integrate the release.")
@@ -1174,6 +1176,21 @@ def health():
         self.assertIn("design/spec.md", prompt)
         self.assertIn("design/mockups", prompt)
         self.assertIn("Do not write frontend/, backend/, or src/ files directly", prompt)
+
+    def test_database_builder_agent_is_registered_with_developer_handler_and_role_rules(self):
+        from agents.developer.developer import developer_agent
+        from agents.registry import AGENT_PROFILES
+        from services.ai_gateway import structured_file_change_prompt
+
+        self.assertIn("database_builder", AGENT_PROFILES)
+        self.assertEqual(AGENT_PROFILES["database_builder"]["handler"], developer_agent)
+
+        architect_prompt = structured_file_change_prompt("database", "Design the schema for a ticketing system.")
+        self.assertIn("db/schema-design.md", architect_prompt)
+        self.assertIn("Do not write migration files", architect_prompt)
+
+        builder_prompt = structured_file_change_prompt("database_builder", "Implement the ticketing schema.")
+        self.assertIn("Implement exactly what db/schema-design.md specifies", builder_prompt)
 
     def test_project_overview_exposes_senior_work_split(self):
         with tempfile.TemporaryDirectory() as temp_dir:
