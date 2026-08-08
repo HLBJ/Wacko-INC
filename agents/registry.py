@@ -110,6 +110,17 @@ AGENT_PROFILES = {
         "capabilities": ["Ticket triage", "Knowledge base search", "Auto replies", "Dev ticket creation"],
         "handler": manager_agent
     },
+    "designer": {
+        "key": "designer",
+        "name": "Designer Agent",
+        "title": "Principal Product Designer",
+        "years_experience": 22,
+        "seniority": "22 years designing user experiences, information architecture, and interaction patterns across web and desktop products.",
+        "task_focus": "Owns the UX vision, layout and interaction decisions, and hands off approved mockups for engineering to implement.",
+        "description": "Creates UX mockups and design specs before implementation begins.",
+        "capabilities": ["UX design", "Layout & typography", "Interaction design", "Design systems"],
+        "handler": developer_agent
+    },
 }
 
 

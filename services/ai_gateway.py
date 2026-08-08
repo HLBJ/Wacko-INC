@@ -202,6 +202,11 @@ def structured_file_change_prompt(role: str, task: str, feedback: str | None = N
             "- You are the Database Agent. Prefer schema, migration, repository, and database setup files.\n"
             "- Do not replace Pydantic/API schema files with ORM-only models unless you also update every import and route that depends on them.\n"
         ),
+        "designer": (
+            "- You are the Designer Agent. Own design/spec.md and design/mockups/**.\n"
+            "- Produce mockups a non-technical CEO can open in a browser and judge — real HTML/CSS, not descriptions of what a mockup would contain.\n"
+            "- Do not write frontend/, backend/, or src/ files directly; Frontend implements the real UI from your spec once it is approved.\n"
+        ),
         "fullstack": (
             "- You are the Senior Fullstack Engineer. Own cross-stack integration, architecture fit, release readiness, and technical acceptance.\n"
             "- Prefer minimal integration fixes across frontend, backend, database, and tests after specialist lanes have produced their work.\n"

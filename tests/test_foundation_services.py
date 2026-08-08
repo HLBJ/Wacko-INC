@@ -1153,11 +1153,26 @@ def health():
         self.assertEqual(role_from_prompt(backend_prompt), "backend")
         self.assertEqual(role_from_prompt("You are the Database Agent in Wacko Inc."), "database")
         self.assertEqual(role_from_prompt("You are the Frontend Agent in Wacko Inc."), "frontend")
+        self.assertEqual(role_from_prompt("You are the Designer Agent in Wacko Inc."), "designer")
 
         prompt = structured_file_change_prompt("fullstack", "Integrate the release.")
         self.assertIn("Senior Fullstack Engineer", prompt)
         self.assertIn("cross-stack integration", prompt)
         self.assertIn("validation commands", prompt)
+
+    def test_designer_agent_is_registered_with_developer_handler_and_role_rules(self):
+        from agents.developer.developer import developer_agent
+        from agents.registry import AGENT_PROFILES
+        from services.ai_gateway import structured_file_change_prompt
+
+        self.assertIn("designer", AGENT_PROFILES)
+        self.assertEqual(AGENT_PROFILES["designer"]["handler"], developer_agent)
+        self.assertIn("capabilities", AGENT_PROFILES["designer"])
+
+        prompt = structured_file_change_prompt("designer", "Design the login screen.")
+        self.assertIn("design/spec.md", prompt)
+        self.assertIn("design/mockups", prompt)
+        self.assertIn("Do not write frontend/, backend/, or src/ files directly", prompt)
 
     def test_project_overview_exposes_senior_work_split(self):
         with tempfile.TemporaryDirectory() as temp_dir:
