@@ -8,7 +8,8 @@ A local-first control panel for running a small AI software company from one mac
 - Automatically create a project and delegated specialist tasks.
 - Automatically start specialist agents after planning.
 - Route specialist engineering work through a Senior Fullstack Engineer before Manager review, so the CEO is not asked to approve every technical task.
-- Seed new projects from stack-aware templates: Auto, FastAPI, Vue, FastAPI + Vue, or .NET API.
+- Seed new projects from pluggable stack definitions (`stacks/*.json`) — ships with Auto, FastAPI, Vue, FastAPI + Vue, and .NET API; add a new language or framework by dropping in one more JSON file, no code changes required.
+- Suggest a project stack from the goal text via a local LLM call, let the CEO confirm or override it, and check the required local toolchain (Python/Node/.NET/etc.) is installed before creating the project.
 - Generate stack-independent system blueprints for any software domain, not only support/helpdesk projects.
 - Generate and save project briefs so agents have a product-level description for any kind of system.
 - Create project roadmaps with release milestones for MVP, domain workflow, hardening, and release candidate stages.

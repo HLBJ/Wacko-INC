@@ -57,3 +57,4 @@ This artifact has been smoke-tested with:
 - Models require internet access during setup unless they are preinstalled in the configured Ollama model store.
 - Real email inbox ingestion and marketing research connectors are not complete.
 - Approval diffs now support per-file filtering and comments; per-line/hunk comments and partial (per-file) approve/reject decisions are still not supported.
+- Adding a brand-new stack still requires hand-authoring a `stacks/*.json` file (no in-app stack editor yet); toolchain checks run once at project creation and are not re-checked later.
