@@ -4,7 +4,7 @@ from services.approval_service import approval_review_package
 from services.task_service import TaskService
 
 
-ENGINEERING_AGENTS = {"frontend", "backend", "database", "security", "testing", "support", "designer"}
+ENGINEERING_AGENTS = {"frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer"}
 MANAGER_REVIEW_AGENTS = {"fullstack", "marketing"}
 CEO_REVIEW_AGENTS = {"manager"}
 

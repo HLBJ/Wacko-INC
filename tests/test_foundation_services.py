@@ -893,6 +893,7 @@ def health():
         self.assertEqual(reviewer_for_agent("security"), "fullstack")
         self.assertEqual(reviewer_for_agent("testing"), "fullstack")
         self.assertEqual(reviewer_for_agent("support"), "fullstack")
+        self.assertEqual(reviewer_for_agent("database_builder"), "fullstack")
         self.assertEqual(reviewer_for_agent("designer"), "fullstack")
         self.assertEqual(reviewer_for_agent("fullstack"), "manager")
         self.assertEqual(reviewer_for_agent("marketing"), "manager")
