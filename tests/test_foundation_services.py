@@ -1868,6 +1868,21 @@ def health():
                     stack_registry.seed_project_template("Widget Co", "Build a REST API", "fastapi", output_dir=temp_dir)
                 self.assertEqual(raised.exception.message, "Install a JDK.")
 
+    def test_contract_for_stack_uses_registered_stack_layers_and_falls_back_for_unknown(self):
+        from services.architecture_contract import contract_for_stack
+
+        fastapi_contract = contract_for_stack("Widget Co", "fastapi", "Build a REST API")
+        self.assertIn("api", fastapi_contract["layers"])
+        self.assertIn("app/main.py", fastapi_contract["ownership"]["backend"])
+        self.assertIn("Preserve working code unless a task explicitly requires replacing it.", fastapi_contract["rules"])
+
+        unknown_contract = contract_for_stack("Widget Co", "some-future-stack", "Build something new")
+        self.assertEqual(
+            unknown_contract["layers"],
+            {"application": "Follow the existing project structure and document any new layers."},
+        )
+        self.assertEqual(unknown_contract["ownership"]["frontend"], ["UI/client files"])
+
 
 if __name__ == "__main__":
     unittest.main()

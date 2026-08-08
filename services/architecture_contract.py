@@ -4,10 +4,20 @@ from pathlib import Path
 from database.db import SessionLocal
 from database.models import Project
 from services.file_writer import resolve_output_dir, safe_project_path
+from services.stack_registry import detect_stack_from_path, get_stack
 
 
 CONTRACT_JSON = ".wacko/architecture.json"
 CONTRACT_MD = "ARCHITECTURE.md"
+
+FALLBACK_LAYERS = {
+    "application": "Follow the existing project structure and document any new layers.",
+}
+FALLBACK_OWNERSHIP = {
+    "backend": ["backend/API/service files"],
+    "database": ["schema/database files"],
+    "frontend": ["UI/client files"],
+}
 
 
 def contract_for_stack(project_name: str, stack: str, goal: str = "") -> dict:
@@ -33,81 +43,15 @@ def contract_for_stack(project_name: str, stack: str, goal: str = "") -> dict:
         ],
     }
 
-    if stack == "fastapi":
-        common["layers"] = {
-            "api": "app/main.py and app/routes.py expose HTTP endpoints.",
-            "schemas": "app/schemas.py contains Pydantic request and response models.",
-            "persistence": "app/models.py contains SQLAlchemy ORM models only.",
-            "database": "app/database.py owns engine/session/get_db setup.",
-            "services": "app/*_service.py contains business integrations such as email.",
-            "tests": "tests/ contains deterministic tests that do not require external paid services.",
-        }
-        common["ownership"].update({
-            "backend": ["app/main.py", "app/routes.py", "app/schemas.py", "app/*_service.py", "tests/**"],
-            "database": ["app/database.py", "app/models.py", "migrations/**"],
-            "frontend": ["static/**", "templates/**", "frontend/**", "src/**"],
-        })
-    elif stack == "fastapi-vue":
-        common["layers"] = {
-            "backend_api": "backend/app/main.py and backend/app/routes.py expose HTTP endpoints.",
-            "backend_schemas": "backend/app/schemas.py contains Pydantic request and response models.",
-            "backend_persistence": "backend/app/models.py contains SQLAlchemy ORM models only.",
-            "backend_database": "backend/app/database.py owns engine/session/get_db setup.",
-            "frontend": "frontend/src contains Vue UI components and client code.",
-            "tests": "backend/tests and frontend tests contain deterministic checks.",
-        }
-        common["ownership"].update({
-            "backend": ["backend/app/main.py", "backend/app/routes.py", "backend/app/schemas.py", "backend/app/*_service.py", "backend/tests/**"],
-            "database": ["backend/app/database.py", "backend/app/models.py", "backend/migrations/**"],
-            "frontend": ["frontend/**"],
-        })
-    elif stack == "vue":
-        common["layers"] = {
-            "frontend": "src contains Vue UI components, state, routes, and client services.",
-            "build": "package.json and Vite config own frontend build behavior.",
-            "tests": "frontend tests should cover user-visible behavior.",
-        }
-        common["ownership"].update({
-            "frontend": ["src/**", "index.html", "package.json", "vite.config.*"],
-            "backend": ["api client stubs only when required"],
-            "database": ["no database ownership unless project adds a backend"],
-        })
-    elif stack == "dotnet-api":
-        common["layers"] = {
-            "api": "src/Program.cs and controllers/endpoints expose HTTP behavior.",
-            "domain": "domain models and services own business logic.",
-            "persistence": "EF Core DbContext and migrations own database behavior.",
-            "tests": "test projects verify API and domain behavior.",
-        }
-        common["ownership"].update({
-            "backend": ["src/**", "tests/**"],
-            "database": ["DbContext", "migrations/**", "entity configurations"],
-            "frontend": ["no frontend ownership unless project adds a UI"],
-        })
+    stack_def = get_stack(stack)
+    if stack_def and stack_def.get("layers"):
+        common["layers"] = stack_def["layers"]
+        common["ownership"].update(stack_def.get("ownership", {}))
     else:
-        common["layers"] = {
-            "application": "Follow the existing project structure and document any new layers.",
-        }
-        common["ownership"].update({
-            "backend": ["backend/API/service files"],
-            "database": ["schema/database files"],
-            "frontend": ["UI/client files"],
-        })
+        common["layers"] = dict(FALLBACK_LAYERS)
+        common["ownership"].update(FALLBACK_OWNERSHIP)
 
     return common
-
-
-def detect_stack_from_path(project_dir: str) -> str:
-    root = Path(project_dir)
-    if (root / "backend" / "requirements.txt").exists() and (root / "frontend" / "package.json").exists():
-        return "fastapi-vue"
-    if (root / "requirements.txt").exists() or (root / "app" / "main.py").exists():
-        return "fastapi"
-    if (root / "package.json").exists():
-        return "vue"
-    if any(root.rglob("*.csproj")) or (root / "src" / "Program.cs").exists():
-        return "dotnet-api"
-    return "unknown"
 
 
 def contract_paths(project_dir: str) -> tuple[Path, Path]:
