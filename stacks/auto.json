@@ -21,7 +21,7 @@
     "testing": [".cs", ".css", ".html", ".js", ".json", ".jsx", ".md", ".py", ".ts", ".tsx", ".txt", ".vue", ".yaml", ".yml"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
     "support": [".json", ".md", ".txt"],
-    "designer": [".md", ".html", ".css"]
+    "designer": [".css", ".html", ".md"]
   },
   "toolchain_check": null
 }

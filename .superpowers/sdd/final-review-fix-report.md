@@ -140,3 +140,165 @@ together with message:
 ```
 fix: ship stacks/ in packaging, rebuild frontend bundle, and correct auto-stack fallback behavior
 ```
+
+---
+
+# Final Whole-Branch Review — Designer Agent Role Fix Report
+
+Branch: `worktree-designer-agent-role`
+Date: 2026-08-08
+
+This section covers the seven fixes applied in response to the final
+whole-branch code review of the Designer agent role plan
+(`docs/superpowers/plans/2026-08-08-designer-agent-role-plan.md`).
+
+## Fix 1 (Critical): `fallback_tasks_for_goal` broke on an index-coupled slice
+
+**Problem:** `DEFAULT_TASKS[3:]` was written back when `DEFAULT_TASKS` was
+`[manager, frontend, backend, database, fullstack, security, testing]`.
+A prior task in this plan inserted `designer` at index 1, shifting
+`DEFAULT_TASKS` to `[manager, designer, frontend, backend, database,
+fullstack, security, testing]`. `DEFAULT_TASKS[3:]` now starts at `backend`
+instead of `database`, so for any domain-matched goal (whose head list
+already includes a `backend` task with a different title) the fallback plan
+ended up with two backend tasks and zero designer tasks — the title-based
+dedup did not catch the duplicate because the titles differ.
+
+**Reproduction before the fix:**
+
+```
+$ python -c "
+from services.company_service import fallback_tasks_for_goal
+for t in fallback_tasks_for_goal('Build a CRM for local service businesses'):
+    print(t['assigned_agent'], '-', t['title'])
+"
+manager - Design CRM contact and lead workflows
+backend - Build CRM backend data model and API
+frontend - Design CRM user interface
+backend - Design backend API and domain model
+database - Design database schema
+fullstack - Integrate architecture and specialist handoffs
+security - Review security and privacy risks
+testing - Create test strategy
+```
+
+(`backend` appears twice, `designer` is entirely absent.)
+
+**Fix:** Replaced the fixed-slice logic in `services/company_service.py`
+with agent-based selection: when a domain match exists, the tail is built
+from `DEFAULT_TASKS` filtered to exclude any agent already covered by the
+domain-specific head; when there's no domain match, behavior is unchanged
+(`DEFAULT_TASKS[:3]` + `DEFAULT_TASKS[3:]`).
+
+**Reproduction after the fix:**
+
+```
+$ python -c "
+from services.company_service import fallback_tasks_for_goal
+for t in fallback_tasks_for_goal('Build a CRM for local service businesses'):
+    print(t['assigned_agent'], '-', t['title'])
+"
+manager - Design CRM contact and lead workflows
+backend - Build CRM backend data model and API
+frontend - Design CRM user interface
+designer - Create UX mockups and design spec
+database - Design database schema
+fullstack - Integrate architecture and specialist handoffs
+security - Review security and privacy risks
+testing - Create test strategy
+```
+
+`designer` is now present and every `assigned_agent` value is unique.
+
+**Regression test added:** `test_fallback_tasks_for_goal_includes_designer_and_no_duplicate_agents`
+in `tests/test_foundation_services.py`, covering both the domain-matched
+("Build a CRM for local service businesses") and non-domain-matched
+("Build a generic internal tool") cases.
+
+## Fix 2 (Important): `services/project_overview.py` had its own un-synced `AGENT_RUN_PHASE`/`AGENT_DELIVERY_STAGE`
+
+These tables are separate hardcoded dicts, not shared with
+`services/company_service.py`, and were missed by the original plan. Added
+`"designer": 5` to `AGENT_RUN_PHASE` (right after `"manager": 0`) and
+`"designer": "Design before implementation"` to `AGENT_DELIVERY_STAGE`
+(right after `"manager"`), matching the ordering already used in
+`company_service.py`.
+
+## Fix 3 (Important): `services/agent_permissions.py`'s `ROLE_SUMMARY` had no `designer` entry
+
+Without an entry, `permission_summary("designer")` fell back to the
+`manager` text ("Planning, requirements, roadmaps, and documentation"),
+contradicting the actual `role_rules` text the Designer agent also
+receives. Added `"designer": "UX mockups, design specs, and design
+documentation under design/."` after `"database"`.
+
+## Fix 4 (Important): Manager's LLM planning prompt hardcoded the agent roster in three places, missing `designer`
+
+The primary (non-fallback) planning path builds task lists via an LLM
+prompt that enumerated valid `assigned_agent` values and reporting lines in
+plain English, in three places, none of which included `designer`. Without
+it, a local 3B model follows the literal enum and effectively never assigns
+work to the Designer role.
+
+Fixed all three, in `services/company_service.py`:
+1. Both occurrences of
+   `"manager|fullstack|frontend|backend|database|security|testing|marketing|support"`
+   → `"manager|fullstack|frontend|backend|database|designer|security|testing|marketing|support"`.
+2. `"Frontend, backend, database, security, testing, and support report to
+   Senior Fullstack Engineer for internal approvals."` →
+   `"Frontend, backend, database, security, testing, support, and designer
+   report to Senior Fullstack Engineer for internal approvals."`
+
+## Fix 5 (Important): `README.md`'s agent-roster bullet list missing "Designer Agent"
+
+Added `- Designer Agent` to the bullet list of agent names, positioned
+right after "Frontend Agent" (Designer's work precedes Frontend's).
+
+## Fix 6 (Minor): `services/runtime_health.py`'s self-check tuple missing `designer`
+
+The `"engineering reports to Senior Fullstack Engineer"` smoke-test check
+iterated over `("frontend", "backend", "database", "security", "testing",
+"support")` and reported the same list in its `"detail"` string. Added
+`"designer"` to both the tuple and the detail string.
+
+## Fix 7 (Minor): stack JSON files' `designer` extension list not alphabetically sorted
+
+In all 5 `stacks/*.json` files, every role's extension list is
+alphabetically sorted except `designer`'s, which was `[".md", ".html",
+".css"]`. Changed to `[".css", ".html", ".md"]` in all 5 files:
+`stacks/fastapi.json`, `stacks/auto.json`, `stacks/vue.json`,
+`stacks/fastapi-vue.json`, `stacks/dotnet-api.json`.
+
+## Verification
+
+**New regression test:**
+
+```
+$ python -m unittest tests.test_foundation_services.FoundationServiceTests.test_fallback_tasks_for_goal_includes_designer_and_no_duplicate_agents -v
+
+test_fallback_tasks_for_goal_includes_designer_and_no_duplicate_agents ... ok
+
+Ran 1 test in 0.077s
+
+OK
+```
+
+**Full suite:**
+
+```
+$ python -W "ignore:The default datetime adapter is deprecated:DeprecationWarning" -m unittest discover -s tests
+
+Ran 76 tests in 1.563s
+
+OK
+```
+
+No failures; the known intermittent `test_database_backup_restore_rolls_back_local_state` flake did not occur on this run.
+
+## Commit
+
+All seven fixes were committed together with message:
+
+```
+fix: close Designer role roster gaps found in final review (fallback tasks, project overview, permissions, manager prompt, docs)
+```

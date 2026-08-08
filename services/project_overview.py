@@ -15,6 +15,7 @@ from services.project_security import scan_project_security
 
 AGENT_DELIVERY_STAGE = {
     "manager": "Plan and scope",
+    "designer": "Design before implementation",
     "frontend": "Implement specialist lane",
     "backend": "Implement specialist lane",
     "database": "Implement specialist lane",
@@ -27,6 +28,7 @@ AGENT_DELIVERY_STAGE = {
 
 AGENT_RUN_PHASE = {
     "manager": 0,
+    "designer": 5,
     "frontend": 10,
     "backend": 10,
     "database": 10,

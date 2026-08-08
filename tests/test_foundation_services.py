@@ -2112,6 +2112,20 @@ def health():
 
         self.assertIn("designer", DEFAULT_PREFLIGHT_ROLES)
 
+    def test_fallback_tasks_for_goal_includes_designer_and_no_duplicate_agents(self):
+        from services.company_service import fallback_tasks_for_goal
+
+        tasks = fallback_tasks_for_goal("Build a CRM for local service businesses")
+        agents = [task["assigned_agent"] for task in tasks]
+
+        self.assertIn("designer", agents)
+        self.assertEqual(len(agents), len(set(agents)), f"duplicate assigned_agent values in fallback plan: {agents}")
+
+        tasks_no_domain = fallback_tasks_for_goal("Build a generic internal tool")
+        agents_no_domain = [task["assigned_agent"] for task in tasks_no_domain]
+        self.assertIn("designer", agents_no_domain)
+        self.assertEqual(len(agents_no_domain), len(set(agents_no_domain)))
+
     def test_agent_prompt_reporting_line_names_designer(self):
         from agents.registry import get_agent
         from services.orchestrator import build_agent_prompt

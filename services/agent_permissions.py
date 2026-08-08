@@ -45,6 +45,7 @@ ROLE_SUMMARY = {
     "backend": "Backend source, API configuration, server package files, and backend docs.",
     "fullstack": "Cross-stack engineering review, integration fixes, frontend/backend/database source, tests, and technical docs.",
     "database": "Schemas, migrations, query files, data-access code, and database docs.",
+    "designer": "UX mockups, design specs, and design documentation under design/.",
     "security": "Security fixes, audit docs, dependency/config changes, and tests.",
     "testing": "Test files, fixtures, quality scripts, and test documentation.",
     "marketing": "Landing pages, campaign copy, keyword research, and marketing docs.",

@@ -61,6 +61,7 @@ A local-first control panel for running a small AI software company from one mac
 - Manager Agent
 - Senior Fullstack Engineer
 - Frontend Agent
+- Designer Agent
 - Backend Agent
 - Database Agent
 - Security Agent

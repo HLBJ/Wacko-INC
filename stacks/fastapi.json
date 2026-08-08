@@ -33,7 +33,7 @@
     "testing": [".py", ".md", ".txt", ".json"],
     "marketing": [".css", ".html", ".json", ".md", ".txt"],
     "support": [".json", ".md", ".txt"],
-    "designer": [".md", ".html", ".css"]
+    "designer": [".css", ".html", ".md"]
   },
   "toolchain_check": {
     "command": "python",
