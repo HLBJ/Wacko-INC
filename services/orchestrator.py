@@ -271,7 +271,7 @@ Rules:
 - Do not rewrite another agent's lane unless the task explicitly assigns integration or review work to you.
 - Act like a careful teammate: read prior decisions, avoid undoing another agent's work, and leave a useful handoff.
 - End with a structured handoff containing summary, files changed, assumptions, risks, and validation steps.
-- Reporting line: frontend, backend, database, security, testing, support, and designer report to the Senior Fullstack Engineer. Senior Fullstack Engineer and Marketing report to the Manager. Manager reports strategy and plans to the CEO.
+- Reporting line: frontend, backend, database, database builder, security, testing, support, and designer report to the Senior Fullstack Engineer. Senior Fullstack Engineer and Marketing report to the Manager. Manager reports strategy and plans to the CEO.
 - Obey the architecture contract. If the task conflicts with it, explain the conflict in risks instead of silently breaking it.
 - When the task requires implementation, create or update real project files.
 - For a feature, system, dashboard, API, portal, or app task, write a connected vertical slice across multiple files when the stack needs it.

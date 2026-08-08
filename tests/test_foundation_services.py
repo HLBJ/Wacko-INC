@@ -2226,6 +2226,26 @@ def health():
 
         self.assertIn("database_builder", DEFAULT_PREFLIGHT_ROLES)
 
+    def test_agent_prompt_reporting_line_names_database_builder(self):
+        from agents.registry import get_agent
+        from services.orchestrator import build_agent_prompt
+
+        prompt = build_agent_prompt(
+            "Implement the ticketing schema",
+            "Create migrations and ORM models per the schema design doc.",
+            "- Migration files exist and apply cleanly.",
+            get_agent("database_builder"),
+            "C:/Project/Example",
+            "No context.",
+            "No memory.",
+            "No handoffs.",
+            "Use FastAPI.",
+            "fastapi",
+        )
+
+        reporting_clause = prompt.lower().split("reporting line:")[1].split(".")[0]
+        self.assertIn("database builder", reporting_clause)
+
 
 if __name__ == "__main__":
     unittest.main()

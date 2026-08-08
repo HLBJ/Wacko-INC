@@ -166,9 +166,9 @@ def smoke_test() -> dict:
             "name": "engineering reports to Senior Fullstack Engineer",
             "ok": all(
                 reviewer_for_agent(agent) == "fullstack"
-                for agent in ("frontend", "backend", "database", "security", "testing", "support", "designer")
+                for agent in ("frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer")
             ),
-            "detail": "frontend, backend, database, security, testing, support, designer",
+            "detail": "frontend, backend, database, database_builder, security, testing, support, designer",
         },
         {
             "name": "Fullstack and Marketing report to Manager",

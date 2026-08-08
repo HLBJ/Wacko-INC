@@ -368,7 +368,7 @@ Schema:
       "title": "task title",
       "description": "clear task details",
       "acceptance_criteria": "bullet-style definition of done for this specialist lane",
-      "assigned_agent": "manager|fullstack|frontend|backend|database|designer|security|testing|marketing|support",
+      "assigned_agent": "manager|fullstack|frontend|backend|database|database_builder|designer|security|testing|marketing|support",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]
@@ -382,7 +382,7 @@ Rules:
 - Include security and testing tasks for software projects.
 - Include marketing/support tasks only when relevant.
 - Use Senior Fullstack Engineer for architecture integration, cross-stack review, release readiness, and coordination between frontend, backend, database, security, and testing.
-- Frontend, backend, database, security, testing, support, and designer report to Senior Fullstack Engineer for internal approvals.
+- Frontend, backend, database, database builder, security, testing, support, and designer report to Senior Fullstack Engineer for internal approvals.
 - Senior Fullstack Engineer and Marketing report to Manager for internal approvals.
 - Manager should only ask the CEO to approve plans, strategy, major scope decisions, and release/business decisions.
 - Implementation tasks must update the seeded project structure instead of inventing unrelated folders.
@@ -427,7 +427,7 @@ Schema:
       "title": "task title",
       "description": "clear update task details",
       "acceptance_criteria": "bullet-style definition of done for this specialist lane",
-      "assigned_agent": "manager|fullstack|frontend|backend|database|designer|security|testing|marketing|support",
+      "assigned_agent": "manager|fullstack|frontend|backend|database|database_builder|designer|security|testing|marketing|support",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]

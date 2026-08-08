@@ -64,6 +64,7 @@ A local-first control panel for running a small AI software company from one mac
 - Designer Agent
 - Backend Agent
 - Database Agent
+- Database Builder Agent
 - Security Agent
 - Testing Agent
 - Marketing Agent
@@ -71,7 +72,7 @@ A local-first control panel for running a small AI software company from one mac
 
 Reporting line:
 
-- Frontend, Backend, Database, Security, Testing, Support, and Designer report to the Senior Fullstack Engineer for internal technical approval.
+- Frontend, Backend, Database, Database Builder, Security, Testing, Support, and Designer report to the Senior Fullstack Engineer for internal technical approval.
 - Senior Fullstack Engineer and Marketing report to the Manager for internal business/readiness approval.
 - Manager reports plans, strategy, scope, and release/business decisions to the CEO.
 
