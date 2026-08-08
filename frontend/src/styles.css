@@ -1057,3 +1057,9 @@ small {
     display: none;
   }
 }
+
+.stack-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

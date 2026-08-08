@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from agents.registry import AGENT_PROFILES
-from api.schemas import ApprovalCommentCreate, ApprovalDecision, BackupRestoreCreate, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectFileSave, ProjectUpdate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, SupportTicketCreate, SupportTicketUpdate, TaskCreate
+from api.schemas import ApprovalCommentCreate, ApprovalDecision, BackupRestoreCreate, BranchActionCreate, BuildRunCreate, CompanyGoalCreate, EmailQueueCreate, FinanceEntryCreate, GitActionCreate, KnowledgeArticleCreate, KnowledgeArticleUpdate, MetricEntryCreate, MilestoneUpdate, OpportunityCreate, OpportunityUpdate, ProjectCreate, ProjectFileSave, ProjectUpdate, ProjectUpdateCreate, ProjectWorkflowCreate, SettingsUpdate, StackSuggestRequest, SupportTicketCreate, SupportTicketUpdate, TaskCreate
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, EmailOutbox, Execution, FinanceEntry, Job, JobEvent, KnowledgeArticle, MetricEntry, Milestone, Opportunity, Project, Setting, SupportTicket, Task
 from database.schema import ensure_schema, migration_status
@@ -44,7 +44,7 @@ from services.project_completeness import audit_project_completeness
 from services.project_report import build_ceo_report, save_ceo_report
 from services.project_security import scan_project_security
 from services.project_service import ProjectService
-from services.stack_registry import list_stacks
+from services.stack_registry import ToolchainUnavailableError, list_stacks, suggest_stack_for_goal
 from services.roadmap_service import assign_tasks_to_milestones, ensure_project_roadmap, list_milestones, save_project_roadmap, update_milestone
 from services.runtime_health import runtime_health, runtime_logs, smoke_test
 from services.settings_service import get_settings, update_settings
@@ -174,6 +174,11 @@ def templates():
     return list_stacks()
 
 
+@app.post("/api/stacks/suggest")
+def suggest_stack(payload: StackSuggestRequest):
+    return {"suggested_stack": suggest_stack_for_goal(payload.goal)}
+
+
 @app.post("/api/finance/entries")
 def create_finance(payload: FinanceEntryCreate):
     return create_finance_entry(
@@ -255,7 +260,10 @@ def convert_opportunity(opportunity_id: int, background_tasks: BackgroundTasks):
     if not preflight["ok"]:
         raise HTTPException(status_code=503, detail=preflight)
 
-    result = submit_company_goal(goal, auto_start=False, stack="auto")
+    try:
+        result = submit_company_goal(goal, auto_start=False, stack="auto")
+    except ToolchainUnavailableError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
     mark_converted(opportunity_id, result["project"].id)
     job = create_job(
         "agent_project_run",
@@ -721,12 +729,15 @@ def submit_goal(payload: CompanyGoalCreate, background_tasks: BackgroundTasks):
     preflight = model_preflight(["manager"])
     if not preflight["ok"]:
         raise HTTPException(status_code=503, detail=preflight)
-    result = submit_company_goal(
-        payload.goal,
-        auto_start=False,
-        output_dir=payload.output_dir,
-        stack=payload.stack,
-    )
+    try:
+        result = submit_company_goal(
+            payload.goal,
+            auto_start=False,
+            output_dir=payload.output_dir,
+            stack=payload.stack,
+        )
+    except ToolchainUnavailableError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
     if payload.auto_start:
         job = create_job(
             "agent_project_run",

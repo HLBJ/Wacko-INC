@@ -528,6 +528,15 @@ async function submitGoal() {
   state.view = "command";
 }
 
+async function suggestStack() {
+  if (!state.goal.text.trim()) return;
+  const result = await api("/api/stacks/suggest", {
+    method: "POST",
+    body: JSON.stringify({ goal: state.goal.text }),
+  });
+  state.goal.stack = result.suggested_stack;
+}
+
 async function runWorkflow(workflow) {
   if (!state.commandProjectId) return;
   const result = await api(`/api/projects/${state.commandProjectId}/workflow`, {
@@ -1144,7 +1153,12 @@ onMounted(() => {
           <label>Goal<textarea v-model="state.goal.text" rows="7" placeholder="Build a CRM for local service businesses with contacts, tasks, follow-ups, reporting, tests, and security review."></textarea></label>
           <div class="form-grid">
             <label>Output directory<input v-model="state.goal.output_dir" placeholder="C:/Project/MyProduct"></label>
-            <label>Template<select v-model="state.goal.stack"><option v-for="(template, key) in state.templates" :key="key" :value="key">{{ template.name }}</option></select></label>
+            <label>Template
+              <div class="stack-picker">
+                <select v-model="state.goal.stack"><option v-for="(template, key) in state.templates" :key="key" :value="key">{{ template.name }}</option></select>
+                <button type="button" class="secondary" @click="suggestStack">Suggest stack</button>
+              </div>
+            </label>
           </div>
           <label class="check"><input v-model="state.goal.auto_start" type="checkbox"> Automatically start agents after planning</label>
           <button type="button" @click="submitGoal"><Sparkles :size="17" /> Start Company Workflow</button>

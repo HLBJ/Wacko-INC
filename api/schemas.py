@@ -88,6 +88,10 @@ class CompanyGoalCreate(BaseModel):
     """
 
 
+class StackSuggestRequest(BaseModel):
+    goal: str
+
+
 class ProjectUpdateCreate(BaseModel):
     project_path: str
     instructions: str

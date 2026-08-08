@@ -1944,6 +1944,29 @@ def health():
 
             self.assertEqual(result["project"].stack, "fastapi")
 
+    def test_suggest_stack_endpoint_returns_registered_key(self):
+        from api.main import suggest_stack
+        from api.schemas import StackSuggestRequest
+
+        with patch("services.stack_registry.run_model", return_value="vue"):
+            result = suggest_stack(StackSuggestRequest(goal="Build a marketing landing page"))
+
+        self.assertEqual(result, {"suggested_stack": "vue"})
+
+    def test_submit_goal_endpoint_returns_400_on_missing_toolchain(self):
+        from api.main import submit_goal
+        from api.schemas import CompanyGoalCreate
+        from services.stack_registry import ToolchainUnavailableError
+        from fastapi import BackgroundTasks, HTTPException
+
+        with patch("api.main.model_preflight", return_value={"ok": True}), \
+             patch("api.main.submit_company_goal", side_effect=ToolchainUnavailableError("Install a JDK.")):
+            with self.assertRaises(HTTPException) as raised:
+                submit_goal(CompanyGoalCreate(goal="Build a Java service", stack="java-spring"), BackgroundTasks())
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(raised.exception.detail, "Install a JDK.")
+
 
 if __name__ == "__main__":
     unittest.main()
