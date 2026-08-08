@@ -3,6 +3,8 @@ import logging
 import subprocess
 from pathlib import Path
 
+from llm import model_for, run_model
+
 logger = logging.getLogger(__name__)
 
 STACKS_DIR = Path(__file__).resolve().parent.parent / "stacks"
@@ -91,3 +93,69 @@ class ToolchainUnavailableError(Exception):
     def __init__(self, message: str):
         super().__init__(message)
         self.message = message
+
+
+def template_for(stack: str | None) -> tuple[str, dict]:
+    key = (stack or DEFAULT_STACK_KEY).strip().lower()
+    resolved = get_stack(key)
+    if resolved is None:
+        key = DEFAULT_STACK_KEY
+        resolved = get_stack(DEFAULT_STACK_KEY)
+    return key, resolved
+
+
+def suggest_stack_for_goal(goal: str) -> str:
+    stacks = load_stacks()
+    options = "\n".join(f"- {key}: {value['description']}" for key, value in stacks.items())
+    prompt = (
+        "You are choosing the best-fit project stack for a software goal.\n\n"
+        f"Goal:\n{goal}\n\n"
+        f"Available stacks (key: description):\n{options}\n\n"
+        "Reply with ONLY the stack key from the list above that best fits this goal. "
+        "No punctuation, no explanation, just the key."
+    )
+    model = model_for("manager", "qwen2.5:3b")
+    response = run_model(model, prompt).strip().lower()
+    for key in stacks:
+        if key == response or key in response.split():
+            return key
+    return DEFAULT_STACK_KEY
+
+
+def seed_project_template(project_name: str, goal: str, stack: str | None, output_dir: str | None = None) -> dict:
+    from services.architecture_contract import contract_for_stack, write_contract
+    from services.file_writer import resolve_output_dir, safe_project_path
+    from services.system_blueprint import ensure_blueprint
+
+    key, _ = template_for(stack)
+    selected_stack = suggest_stack_for_goal(goal) if key == DEFAULT_STACK_KEY else key
+
+    ok, message = check_toolchain(selected_stack)
+    if not ok:
+        raise ToolchainUnavailableError(message)
+
+    template = get_stack(selected_stack) or get_stack(DEFAULT_STACK_KEY)
+    project_dir = resolve_output_dir(project_name, output_dir)
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    written = []
+    for relative_path, content in template.get("seed_files", {}).items():
+        file_path = safe_project_path(project_dir, relative_path)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        if file_path.exists():
+            continue
+        file_path.write_text(content.replace("{project_name}", project_name), encoding="utf-8")
+        written.append(str(file_path))
+
+    contract = contract_for_stack(project_name, selected_stack, goal)
+    contract_result = write_contract(str(project_dir), contract)
+    blueprint_result = ensure_blueprint(str(project_dir), project_name, goal, selected_stack)
+
+    return {
+        "stack": selected_stack,
+        "template_name": template["name"],
+        "project_dir": str(project_dir),
+        "seed_files": written,
+        "architecture": contract_result,
+        "blueprint": blueprint_result,
+    }

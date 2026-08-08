@@ -44,7 +44,7 @@ from services.project_completeness import audit_project_completeness
 from services.project_report import build_ceo_report, save_ceo_report
 from services.project_security import scan_project_security
 from services.project_service import ProjectService
-from services.project_templates import list_templates
+from services.stack_registry import list_stacks
 from services.roadmap_service import assign_tasks_to_milestones, ensure_project_roadmap, list_milestones, save_project_roadmap, update_milestone
 from services.runtime_health import runtime_health, runtime_logs, smoke_test
 from services.settings_service import get_settings, update_settings
@@ -171,7 +171,7 @@ def list_agents():
 
 @app.get("/api/templates")
 def templates():
-    return list_templates()
+    return list_stacks()
 
 
 @app.post("/api/finance/entries")

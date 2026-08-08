@@ -8,7 +8,7 @@ from services.architecture_contract import contract_for_stack, detect_stack_from
 from services.orchestrator import run_task
 from services.project_service import ProjectService
 from services.project_reader import format_project_context, read_project_context
-from services.project_templates import seed_project_template, template_for
+from services.stack_registry import seed_project_template, template_for
 from services.roadmap_service import ensure_project_roadmap
 from services.system_blueprint import infer_domain
 from services.task_service import TaskService
