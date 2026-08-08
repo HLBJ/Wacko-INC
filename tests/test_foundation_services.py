@@ -1893,7 +1893,10 @@ def health():
             self.assertEqual(stack_registry.suggest_stack_for_goal("Build a CRM with a UI and an API"), "fastapi-vue")
 
         with patch("services.stack_registry.run_model", return_value="LOCAL_MODEL_UNAVAILABLE\n\nOllama could not be reached."):
-            self.assertEqual(stack_registry.suggest_stack_for_goal("Build anything"), "auto")
+            self.assertEqual(stack_registry.suggest_stack_for_goal("Build anything"), "fastapi-vue")
+
+        with patch("services.stack_registry.run_model", return_value="auto"):
+            self.assertEqual(stack_registry.suggest_stack_for_goal("Build anything"), "fastapi-vue")
 
     def test_seed_project_template_writes_files_and_blocks_on_missing_toolchain(self):
         with tempfile.TemporaryDirectory() as temp_dir:

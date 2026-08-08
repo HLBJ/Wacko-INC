@@ -106,7 +106,8 @@ def template_for(stack: str | None) -> tuple[str, dict]:
 
 def suggest_stack_for_goal(goal: str) -> str:
     stacks = load_stacks()
-    options = "\n".join(f"- {key}: {value['description']}" for key, value in stacks.items())
+    candidates = {k: v for k, v in stacks.items() if k != DEFAULT_STACK_KEY}
+    options = "\n".join(f"- {key}: {value['description']}" for key, value in candidates.items())
     prompt = (
         "You are choosing the best-fit project stack for a software goal.\n\n"
         f"Goal:\n{goal}\n\n"
@@ -116,9 +117,11 @@ def suggest_stack_for_goal(goal: str) -> str:
     )
     model = model_for("manager", "qwen2.5:3b")
     response = run_model(model, prompt).strip().lower()
-    for key in stacks:
+    for key in candidates:
         if key == response or key in response.split():
             return key
+    if "fastapi-vue" in stacks:
+        return "fastapi-vue"
     return DEFAULT_STACK_KEY
 
 
@@ -135,6 +138,11 @@ def seed_project_template(project_name: str, goal: str, stack: str | None, outpu
         raise ToolchainUnavailableError(message)
 
     template = get_stack(selected_stack) or get_stack(DEFAULT_STACK_KEY)
+    if template is None:
+        raise RuntimeError(
+            f"No stack definitions found (looked for '{selected_stack}' and fallback '{DEFAULT_STACK_KEY}'). "
+            "Check that the stacks/ directory exists and contains valid stack JSON files."
+        )
     project_dir = resolve_output_dir(project_name, output_dir)
     project_dir.mkdir(parents=True, exist_ok=True)
 

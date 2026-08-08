@@ -40,6 +40,7 @@
       "scripts/install-ollama-models.ps1",
       "scripts/setup-models.ps1",
       "services/**",
+      "stacks/**",
       "llm.py",
       "requirements.txt",
       "README.md",
