@@ -2057,6 +2057,53 @@ def health():
                 f"designer should not be able to write .py files under {stack_key}",
             )
 
+    def test_designer_run_phase_precedes_frontend(self):
+        from services.company_service import AGENT_RUN_PHASE, order_runnable_tasks
+
+        self.assertLess(AGENT_RUN_PHASE["designer"], AGENT_RUN_PHASE["frontend"])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = SessionLocal()
+            try:
+                project = Project(name="Designer Phase Order", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+                for title, agent in [("Build the login screen", "frontend"), ("Create UX mockups", "designer")]:
+                    db.add(Task(
+                        project_id=project_id,
+                        title=title,
+                        description="",
+                        assigned_agent=agent,
+                        priority="HIGH",
+                        status="BACKLOG",
+                    ))
+                db.commit()
+                tasks = db.query(Task).filter(Task.project_id == project_id).all()
+            finally:
+                db.close()
+
+            ordered = order_runnable_tasks(tasks)
+            self.assertEqual([task.assigned_agent for task in ordered], ["designer", "frontend"])
+
+    def test_default_tasks_include_designer_before_frontend(self):
+        from services.company_service import DEFAULT_TASKS
+
+        agents_in_order = [task["assigned_agent"] for task in DEFAULT_TASKS]
+        self.assertIn("designer", agents_in_order)
+        self.assertLess(agents_in_order.index("designer"), agents_in_order.index("frontend"))
+
+    def test_default_acceptance_criteria_covers_designer_mockups(self):
+        from services.company_service import default_acceptance_criteria
+
+        criteria = default_acceptance_criteria({
+            "assigned_agent": "designer",
+            "title": "Create UX mockups",
+            "description": "",
+        })
+        self.assertIn("design/mockups/", criteria)
+
 
 if __name__ == "__main__":
     unittest.main()

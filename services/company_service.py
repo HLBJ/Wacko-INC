@@ -22,8 +22,14 @@ DEFAULT_TASKS = [
         "priority": "HIGH",
     },
     {
-        "title": "Design frontend user experience",
-        "description": "Create the main screens, user flows, layout requirements, and component plan. Own only frontend/client deliverables.",
+        "title": "Create UX mockups and design spec",
+        "description": "Define the primary screens, layout, spacing, color, and typography decisions as a written spec and browser-openable HTML/CSS mockups. Own only design/ deliverables.",
+        "assigned_agent": "designer",
+        "priority": "HIGH",
+    },
+    {
+        "title": "Build frontend user experience",
+        "description": "Build the primary screens per the approved design spec, including user flows, layout, and component wiring. Own only frontend/client deliverables.",
         "assigned_agent": "frontend",
         "priority": "HIGH",
     },
@@ -169,6 +175,8 @@ def default_acceptance_criteria(task: dict) -> str:
     ]
     if agent in {"frontend", "backend", "database", "fullstack"}:
         criteria.append("Real project files are created or updated using relative paths.")
+    if agent == "designer":
+        criteria.append("Mockups are real, openable HTML/CSS files under design/mockups/, not placeholder text or descriptions of what a mockup would contain.")
     if agent == "security":
         criteria.append("Blocking security risks are identified with concrete hardening recommendations or fixes.")
     if agent == "testing":
@@ -599,6 +607,7 @@ def fallback_plan(goal: str, manager_output: str) -> dict:
 
 AGENT_RUN_PHASE = {
     "manager": 0,
+    "designer": 5,
     "frontend": 10,
     "backend": 10,
     "database": 10,
