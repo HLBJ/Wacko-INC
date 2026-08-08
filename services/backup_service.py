@@ -1,4 +1,5 @@
 import shutil
+import uuid
 from pathlib import Path
 
 from database.db import DATABASE_URL, engine
@@ -27,7 +28,8 @@ def create_backup() -> dict:
     target_dir = backup_root()
     target_dir.mkdir(parents=True, exist_ok=True)
     timestamp = utc_now().strftime("%Y%m%d_%H%M%S_%f")
-    target = safe_project_path(target_dir, f"wacko_backup_{timestamp}.db")
+    unique_suffix = uuid.uuid4().hex[:8]
+    target = safe_project_path(target_dir, f"wacko_backup_{timestamp}_{unique_suffix}.db")
     shutil.copy2(source, target)
     return {
         "source": str(source),

@@ -1,5 +1,6 @@
 import os
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -780,6 +781,53 @@ def health():
             self.assertNotIn("Backup After", names)
             self.assertEqual(result["restored_from"], backup["backup_path"])
             self.assertTrue(Path(result["pre_restore_backup"]).exists())
+
+    def test_create_backup_generates_unique_filenames_even_when_clock_does_not_advance(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            update_settings({"output_base_dir": temp_dir})
+            frozen = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            with patch("services.backup_service.utc_now", return_value=frozen):
+                first = create_backup()
+                second = create_backup()
+
+            self.assertNotEqual(first["backup_path"], second["backup_path"])
+            self.assertTrue(Path(first["backup_path"]).exists())
+            self.assertTrue(Path(second["backup_path"]).exists())
+
+    def test_database_backup_restore_rolls_back_even_when_clock_does_not_advance(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            update_settings({"output_base_dir": temp_dir})
+            frozen = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+            db = SessionLocal()
+            try:
+                before = Project(name="Frozen Backup Before", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(before)
+                db.commit()
+
+                with patch("services.backup_service.utc_now", return_value=frozen):
+                    backup = create_backup()
+
+                after = Project(name="Frozen Backup After", description="", project_path=temp_dir, status="ACTIVE")
+                db.add(after)
+                db.commit()
+            finally:
+                db.close()
+
+            with patch("services.backup_service.utc_now", return_value=frozen):
+                result = restore_backup(backup["backup_path"])
+
+            db = SessionLocal()
+            try:
+                names = {project.name for project in db.query(Project).all()}
+            finally:
+                db.close()
+
+            self.assertIn("Frozen Backup Before", names)
+            self.assertNotIn("Frozen Backup After", names)
+            self.assertEqual(result["restored_from"], backup["backup_path"])
+            self.assertTrue(Path(result["pre_restore_backup"]).exists())
+            self.assertNotEqual(result["pre_restore_backup"], backup["backup_path"])
 
     def test_approval_review_includes_completeness_and_diff_preview(self):
         with tempfile.TemporaryDirectory() as temp_dir:
