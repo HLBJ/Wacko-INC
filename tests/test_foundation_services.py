@@ -31,6 +31,7 @@ from services.project_file_service import read_project_file, write_project_file
 from services.project_service import ProjectService
 from services.settings_service import get_settings, update_settings
 from services.task_service import TaskService
+from services import stack_registry
 
 
 class FoundationServiceTests(unittest.TestCase):
@@ -1734,6 +1735,33 @@ def health():
 
             self.assertEqual(updated_task.status, "NEEDS_CHANGES")
             self.assertEqual(updated_task.description, "Original task details.")
+
+    def test_stack_registry_loads_valid_files_and_skips_malformed_ones(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            stacks_dir = Path(temp_dir)
+            (stacks_dir / "widget.json").write_text(json.dumps({
+                "key": "widget",
+                "name": "Widget Stack",
+                "description": "A test stack.",
+                "role_extensions": {"backend": [".widget"]},
+            }), encoding="utf-8")
+            (stacks_dir / "broken.json").write_text(json.dumps({
+                "key": "broken",
+                "name": "Broken Stack",
+            }), encoding="utf-8")
+            (stacks_dir / "not-json.json").write_text("{not valid json", encoding="utf-8")
+
+            loaded = stack_registry.load_stacks(stacks_dir)
+
+            self.assertEqual(set(loaded.keys()), {"widget"})
+            self.assertEqual(loaded["widget"]["role_extensions"], {"backend": [".widget"]})
+            self.assertEqual(loaded["widget"].get("seed_files"), {})
+
+            listed = stack_registry.list_stacks(stacks_dir)
+            self.assertEqual(listed, {"widget": {"name": "Widget Stack", "description": "A test stack."}})
+
+            self.assertEqual(stack_registry.get_stack("widget", stacks_dir)["key"], "widget")
+            self.assertIsNone(stack_registry.get_stack("missing", stacks_dir))
 
 
 if __name__ == "__main__":
