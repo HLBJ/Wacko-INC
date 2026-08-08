@@ -1428,7 +1428,7 @@ def health():
                     emit_event=lambda message, level="INFO", data=None: events.append((message, level, data)),
                 )
 
-        self.assertEqual(seen[:3], ["backend", "database", "frontend"])
+        self.assertEqual(seen[:3], ["database", "backend", "frontend"])
         self.assertEqual(seen[3:5], ["security", "testing"])
         self.assertEqual(seen[5], "fullstack")
         event_messages = [event[0] for event in events]
@@ -1487,7 +1487,7 @@ def health():
                     emit_event=lambda message, level="INFO", data=None: events.append((message, level, data)),
                 )
 
-        self.assertEqual(seen, ["backend", "database"])
+        self.assertEqual(seen, ["database", "backend"])
         blocked = [result for result in results if result["status"] == "BLOCKED"]
         self.assertEqual([result["agent_name"] for result in blocked], ["testing", "fullstack"])
         self.assertIn("Later specialist phases are blocked", blocked[0]["message"])
@@ -2173,6 +2173,16 @@ def health():
         self.assertEqual(validate_agent_file_write("database_builder", "migrations/0001_init.sql", "fastapi")[0], True)
         self.assertEqual(validate_agent_file_write("database_builder", "src/App.vue", "fastapi-vue")[0], False)
         self.assertEqual(validate_agent_file_write("database_builder", "DbContext.cs", "dotnet-api")[0], True)
+
+    def test_database_builder_run_phase_between_architect_and_frontend(self):
+        from services.company_service import AGENT_RUN_PHASE as COMPANY_PHASE
+        from services.project_overview import AGENT_DELIVERY_STAGE, AGENT_RUN_PHASE as OVERVIEW_PHASE
+
+        for phase_table in (COMPANY_PHASE, OVERVIEW_PHASE):
+            self.assertLess(phase_table["database"], phase_table["database_builder"])
+            self.assertLess(phase_table["database_builder"], phase_table["frontend"])
+
+        self.assertIn("database_builder", AGENT_DELIVERY_STAGE)
 
 
 if __name__ == "__main__":
