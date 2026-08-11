@@ -13,3 +13,4 @@ tools/node/
 vendor/ollama/*
 !vendor/ollama/README.md
 vendor/ollama-models/
+/graphify-out
