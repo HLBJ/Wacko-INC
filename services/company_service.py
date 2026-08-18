@@ -15,6 +15,8 @@ from services.system_blueprint import infer_domain
 from services.task_service import TaskService
 
 
+WRITES_CODE_AGENTS = {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]}
+
 DEFAULT_TASKS = [
     {
         "title": "Create product brief and release scope",
@@ -187,7 +189,7 @@ def default_acceptance_criteria(task: dict) -> str:
         "The output addresses the task details without taking over another specialist lane.",
         "A concise handoff names files changed, assumptions, risks, and validation steps.",
     ]
-    if agent in {"frontend", "backend", "database_builder", "fullstack"}:
+    if agent in (WRITES_CODE_AGENTS | {"fullstack"}):
         criteria.append("Real project files are created or updated using relative paths.")
     if agent == "database":
         criteria.append("The schema design doc names every table, relationship, and index decision, with no implementation code.")
@@ -583,8 +585,7 @@ def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
         "ui",
         "workflow",
     }
-    writes_code_agents = {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]}
-    is_software_delivery = bool(assigned.intersection(writes_code_agents | {"fullstack"})) or any(
+    is_software_delivery = bool(assigned.intersection(WRITES_CODE_AGENTS | {"fullstack"})) or any(
         keyword in text for keyword in software_keywords
     )
     if not is_software_delivery:
@@ -599,7 +600,7 @@ def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
             enriched.append(fallback)
             assigned.add(agent)
 
-    if not assigned.intersection(writes_code_agents):
+    if not assigned.intersection(WRITES_CODE_AGENTS):
         for fallback in DEFAULT_TASKS:
             if fallback["assigned_agent"] in {"frontend", "backend"}:
                 enriched.append(fallback)

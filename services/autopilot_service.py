@@ -1,5 +1,6 @@
 from llm import model_preflight
 from services.architecture_contract import ensure_project_contract
+from services.build_service import BUILD_REPAIR_ROLES
 from services.company_service import run_project_tasks
 from services.project_overview import project_overview
 from services.project_report import build_ceo_report, save_ceo_report
@@ -7,9 +8,6 @@ from services.roadmap_service import assign_tasks_to_milestones, ensure_project_
 from services.settings_service import get_settings
 from services.system_blueprint import ensure_project_blueprint
 from services.task_service import agent_roles_for_project_tasks
-
-
-BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "database_builder", "security", "testing"]
 
 
 def _release_summary(project_id: int) -> dict:
@@ -127,7 +125,7 @@ def run_project_autopilot(
             continue
 
         if workflow == "build_until_pass":
-            preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
+            preflight = model_preflight(BUILD_REPAIR_ROLES)
             if not preflight["ok"]:
                 emit_event(preflight["message"], level="ERROR", data=preflight)
                 step["status"] = "BLOCKED"

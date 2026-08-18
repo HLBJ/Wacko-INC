@@ -15,6 +15,9 @@ from services.job_queue import active_worker_count, max_concurrent_jobs
 from services.settings_service import get_settings
 
 
+EXPECTED_ENGINEERING_AGENTS = {"frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer"}
+
+
 def _status(ok: bool) -> str:
     return "PASS" if ok else "FAIL"
 
@@ -164,7 +167,7 @@ def smoke_test() -> dict:
         },
         {
             "name": "engineering reports to Senior Fullstack Engineer",
-            "ok": all(reviewer_for_agent(agent) == "fullstack" for agent in ENGINEERING_AGENTS),
+            "ok": ENGINEERING_AGENTS == EXPECTED_ENGINEERING_AGENTS and all(reviewer_for_agent(agent) == "fullstack" for agent in ENGINEERING_AGENTS),
             "detail": ", ".join(sorted(ENGINEERING_AGENTS)),
         },
         {

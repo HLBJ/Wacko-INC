@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import BuildRun, Project
 from database.time_utils import utc_now
@@ -12,6 +13,13 @@ from services.project_quality import audit_python_project
 from services.project_completeness import audit_project_completeness
 from services.project_security import scan_project_security
 from services.task_service import TaskService
+
+
+REPAIR_CAPABLE_REVIEW_ROLES = {"security", "testing"}
+
+BUILD_REPAIR_ROLES = sorted(
+    {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]} | REPAIR_CAPABLE_REVIEW_ROLES
+)
 
 
 def detect_stack(project_path: str) -> str:
@@ -92,11 +100,18 @@ def choose_fix_agent(
     else:
         chosen = "backend"
 
+    profile = AGENT_PROFILES.get(chosen, {})
+    if not (profile.get("writes_code") or chosen in REPAIR_CAPABLE_REVIEW_ROLES):
+        raise RuntimeError(
+            f"choose_fix_agent computed '{chosen}', which is not a code-writing or review-capable role. "
+            "A build-repair task must always be assigned to a role that can actually write the fix."
+        )
     allowed = _allowed_extensions_for(chosen, stack)
-    assert allowed - MANAGER_EXTENSIONS, (
-        f"choose_fix_agent computed '{chosen}', which has no real code-writing permissions under stack '{stack}' "
-        "(only doc-only extensions, if any). A build-repair task must always be assigned to a role that can actually write the fix."
-    )
+    if not (allowed - MANAGER_EXTENSIONS):
+        raise RuntimeError(
+            f"choose_fix_agent computed '{chosen}', which has no real code-writing permissions under stack '{stack}' "
+            "(only doc-only extensions, if any). A build-repair task must always be assigned to a role that can actually write the fix."
+        )
     return chosen
 
 

@@ -11,7 +11,7 @@ from database.db import SessionLocal
 from database.models import AgentRun, Approval, BuildRun, EmailOutbox, Execution, FinanceEntry, Job, JobEvent, KnowledgeArticle, MetricEntry, Milestone, Opportunity, Project, Setting, SupportTicket, Task
 from database.schema import ensure_schema, migration_status
 from llm import model_preflight, ollama_health
-from services.build_service import list_build_runs, run_project_build
+from services.build_service import BUILD_REPAIR_ROLES, list_build_runs, run_project_build
 from services.company_service import run_project_tasks, submit_company_goal, submit_project_update
 from services.git_service import commit_if_changed as git_commit_if_changed
 from services.git_service import commit as git_commit
@@ -51,9 +51,6 @@ from services.settings_service import get_settings, update_settings
 from services.support_service import create_ticket, escalate_ticket, list_tickets, triage_ticket, update_ticket
 from services.system_blueprint import ensure_project_blueprint
 from services.task_service import TaskService, agent_roles_for_project_tasks, agent_roles_for_task
-
-
-BUILD_REPAIR_PREFLIGHT_ROLES = ["frontend", "backend", "database", "database_builder", "security", "testing"]
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -667,7 +664,7 @@ def project_workflow(project_id: int, payload: ProjectWorkflowCreate, background
         return {"status": "started", "workflow": workflow, "requested_workflow": payload.workflow, "project_id": project_id, "job_id": job.id}
 
     if workflow in {"build_until_pass", "fix_project"}:
-        preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
+        preflight = model_preflight(BUILD_REPAIR_ROLES)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
         job = create_job(
@@ -831,7 +828,7 @@ def build_project(project_id: int, payload: BuildRunCreate, background_tasks: Ba
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     if payload.auto_fix:
-        preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
+        preflight = model_preflight(BUILD_REPAIR_ROLES)
         if not preflight["ok"]:
             raise HTTPException(status_code=503, detail=preflight)
     job = create_job(
@@ -917,7 +914,7 @@ def retry_job_endpoint(job_id: int, background_tasks: BackgroundTasks):
     if original.job_type == "build":
         payload = job_payload(original)
         if payload.get("auto_fix", True):
-            preflight = model_preflight(BUILD_REPAIR_PREFLIGHT_ROLES)
+            preflight = model_preflight(BUILD_REPAIR_ROLES)
             if not preflight["ok"]:
                 raise HTTPException(status_code=503, detail=preflight)
         new_job = create_job(

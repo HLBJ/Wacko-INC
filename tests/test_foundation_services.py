@@ -2360,7 +2360,7 @@ def health():
         from services.build_service import choose_fix_agent
 
         with patch("services.build_service._allowed_extensions_for", return_value=set()):
-            with self.assertRaises(AssertionError):
+            with self.assertRaises(RuntimeError):
                 choose_fix_agent("fastapi", {"output": "generic failure", "command": "pytest"}, None, None)
 
     def test_choose_fix_agent_still_returns_database_builder_for_schema_failures(self):
@@ -2377,7 +2377,7 @@ def health():
         # doc-only fallback rather than treating "non-empty" as "can write a fix".
         from services.build_service import choose_fix_agent
 
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(RuntimeError):
             choose_fix_agent("dotnet-api", {"output": "vite build failed", "command": "npm run build"}, None, None)
 
     def test_gateway_health_lists_every_agent_profile_model(self):
@@ -2391,6 +2391,7 @@ def health():
             self.assertIn(key, health["models"], f"{key} is missing from gateway_health()'s models dict")
 
     def test_role_rules_and_role_summary_cover_every_non_manager_handled_role(self):
+        from agents.developer.developer import developer_agent, role_from_prompt
         from agents.manager.manager import manager_agent
         from agents.registry import AGENT_PROFILES
         from services.agent_permissions import ROLE_SUMMARY
@@ -2399,7 +2400,19 @@ def health():
         for key, profile in AGENT_PROFILES.items():
             self.assertIn(key, ROLE_SUMMARY, f"{key} is missing a ROLE_SUMMARY entry")
             if profile["handler"] is not manager_agent:
-                prompt = structured_file_change_prompt(key, "placeholder task")
+                if profile["handler"] is developer_agent:
+                    # Route through the real production path: registry key -> generated
+                    # identity text -> role_from_prompt -> key, proving the round-trip
+                    # actually recognizes this role's real generated identity string.
+                    identity_prompt = f"You are the {profile['name']}.\nplaceholder task"
+                    routed_key = role_from_prompt(identity_prompt)
+                    self.assertEqual(
+                        routed_key, key,
+                        f"role_from_prompt did not recognize the generated identity string for '{key}'",
+                    )
+                    prompt = structured_file_change_prompt(routed_key, "placeholder task")
+                else:
+                    prompt = structured_file_change_prompt(key, "placeholder task")
                 generic_fallback = "- Preserve the existing architecture and update only files required for the task.\n"
                 self.assertNotIn(
                     generic_fallback, prompt,

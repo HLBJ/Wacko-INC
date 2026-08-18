@@ -950,11 +950,6 @@ function agentDisplayName(key) {
   return `${profile.title || profile.name} (${agentYears(profile)}+ years)`;
 }
 
-function agentRoleLabel(key) {
-  const profile = agentProfile(key);
-  return `${profile.title || profile.name}, ${agentYears(profile)}+ years`;
-}
-
 function parseUnifiedDiff(diff) {
   const sections = [];
   let current = null;
