@@ -1,22 +1,20 @@
+from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import Approval, Task
 from services.approval_service import approval_review_package
 from services.task_service import TaskService
 
 
-ENGINEERING_AGENTS = {"frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer"}
-MANAGER_REVIEW_AGENTS = {"fullstack", "marketing"}
-CEO_REVIEW_AGENTS = {"manager"}
+ENGINEERING_AGENTS = {key for key, profile in AGENT_PROFILES.items() if profile["reports_to"] == "fullstack"}
+MANAGER_REVIEW_AGENTS = {key for key, profile in AGENT_PROFILES.items() if profile["reports_to"] == "manager"}
+CEO_REVIEW_AGENTS = {key for key, profile in AGENT_PROFILES.items() if profile["reports_to"] == "ceo"}
 
 
 def reviewer_for_agent(agent_key: str) -> str:
     agent_key = str(agent_key or "").strip().lower()
-    if agent_key in ENGINEERING_AGENTS:
-        return "fullstack"
-    if agent_key in MANAGER_REVIEW_AGENTS:
-        return "manager"
-    if agent_key in CEO_REVIEW_AGENTS:
-        return "ceo"
+    profile = AGENT_PROFILES.get(agent_key)
+    if profile is not None:
+        return profile["reports_to"]
     return "manager"
 
 
