@@ -2419,6 +2419,16 @@ def health():
                     f"{key} has no specific role_rules entry in ai_gateway.py (fell back to the generic default)",
                 )
 
+    def test_architecture_contract_ownership_covers_every_agent_profile(self):
+        from agents.registry import AGENT_PROFILES
+        from services.architecture_contract import contract_for_stack
+
+        contract = contract_for_stack("Example Project", "fastapi", "Build a generic internal tool")
+        ownership = contract["ownership"]
+        for key in AGENT_PROFILES:
+            self.assertIn(key, ownership, f"{key} has no ownership entry in contract_for_stack's fastapi output")
+            self.assertTrue(ownership[key], f"{key}'s ownership entry in contract_for_stack is empty")
+
     def test_readme_lists_every_agent_profile_name(self):
         from agents.registry import AGENT_PROFILES
 

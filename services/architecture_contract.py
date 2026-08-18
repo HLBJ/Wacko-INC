@@ -18,6 +18,7 @@ FALLBACK_OWNERSHIP = {
     "database": ["db/schema-design.md"],
     "database_builder": ["schema/database files"],
     "frontend": ["UI/client files"],
+    "designer": ["design/**"],
 }
 
 
@@ -36,6 +37,9 @@ def contract_for_stack(project_name: str, stack: str, goal: str = "") -> dict:
             "manager": ["ARCHITECTURE.md", ".wacko/project_memory.md", "README.md"],
             "security": ["security notes", "configuration review", "dependency and secrets findings"],
             "testing": ["tests/**", "test configuration", "test fixtures"],
+            "fullstack": ["cross-cutting integration review", "release readiness sign-off"],
+            "marketing": ["marketing/**", "campaign drafts and launch messaging"],
+            "support": ["support/**", "customer-facing ticket responses and escalations"],
         },
         "forbidden_patterns": [
             "Do not use one class as both persistence model and API request/response schema when the framework expects separate layers.",
