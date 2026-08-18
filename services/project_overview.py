@@ -18,6 +18,14 @@ AGENT_DELIVERY_STAGE = {key: profile["delivery_stage"] for key, profile in AGENT
 AGENT_RUN_PHASE = {key: profile["run_phase"] for key, profile in AGENT_PROFILES.items()}
 
 
+def writes_code_agents_for_test() -> set[str]:
+    return {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]}
+
+
+def software_agents_for_test() -> set[str]:
+    return writes_code_agents_for_test() | {"fullstack", "security", "testing"}
+
+
 def _project_path(project: Project) -> str:
     return str(Path(project.project_path or resolve_output_dir(project.name)).resolve())
 
@@ -453,13 +461,12 @@ def _agent_workload(tasks: list[Task], latest_runs: dict[str, AgentRun]) -> list
 
 def _specialist_split(tasks: list[Task]) -> dict:
     assigned_agents = sorted({task.assigned_agent for task in tasks})
-    software_agents = {"frontend", "backend", "database", "fullstack", "security", "testing"}
-    present_software_agents = sorted(set(assigned_agents) & software_agents)
+    present_software_agents = sorted(set(assigned_agents) & software_agents_for_test())
     missing_core_agents = [
         agent for agent in ("fullstack", "security", "testing")
         if agent not in assigned_agents
     ]
-    implementation_present = bool(set(assigned_agents) & {"frontend", "backend", "database_builder"})
+    implementation_present = bool(set(assigned_agents) & writes_code_agents_for_test())
     software_split_ready = implementation_present and not missing_core_agents
     runnable_tasks = [
         task for task in tasks

@@ -579,7 +579,8 @@ def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
         "ui",
         "workflow",
     }
-    is_software_delivery = bool(assigned.intersection({"frontend", "backend", "database", "fullstack"})) or any(
+    writes_code_agents = {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]}
+    is_software_delivery = bool(assigned.intersection(writes_code_agents | {"fullstack"})) or any(
         keyword in text for keyword in software_keywords
     )
     if not is_software_delivery:
@@ -594,8 +595,7 @@ def ensure_specialist_split(goal: str, tasks: list[dict]) -> list[dict]:
             enriched.append(fallback)
             assigned.add(agent)
 
-    implementation_agents = {"frontend", "backend", "database_builder"}
-    if not assigned.intersection(implementation_agents):
+    if not assigned.intersection(writes_code_agents):
         for fallback in DEFAULT_TASKS:
             if fallback["assigned_agent"] in {"frontend", "backend"}:
                 enriched.append(fallback)

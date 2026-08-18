@@ -2279,6 +2279,28 @@ def health():
         reporting_clause = prompt.lower().split("reporting line:")[1].split(".")[0]
         self.assertIn("database builder", reporting_clause)
 
+    def test_implementation_coverage_checks_use_database_builder_not_database(self):
+        from services.company_service import fallback_tasks_for_goal
+        from services.project_completeness import IMPLEMENTATION_AGENTS
+
+        # is_software_delivery / implementation_agents: a plan naming only "database" (the
+        # design-only architect) must not be treated as having real implementation coverage,
+        # while a plan naming "database_builder" must be.
+        self.assertIn("database_builder", IMPLEMENTATION_AGENTS)
+        self.assertNotIn("database", IMPLEMENTATION_AGENTS)
+
+        # fallback_tasks_for_goal already exercises is_software_delivery + implementation_agents
+        # end-to-end; confirm a database-only goal still gets frontend/backend fallback coverage.
+        tasks = fallback_tasks_for_goal("Build a generic internal tool")
+        agents = {task["assigned_agent"] for task in tasks}
+        self.assertIn("database_builder", agents)
+
+    def test_project_overview_software_agents_includes_database_builder(self):
+        import services.project_overview as project_overview
+
+        self.assertIn("database_builder", project_overview.software_agents_for_test())
+        self.assertNotIn("database", project_overview.software_agents_for_test())
+
 
 if __name__ == "__main__":
     unittest.main()

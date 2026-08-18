@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import Project
 from services.file_writer import resolve_output_dir
@@ -46,7 +47,7 @@ STACK_EXPECTATIONS = {
     },
 }
 
-IMPLEMENTATION_AGENTS = {"frontend", "backend", "database_builder", "testing", "security"}
+IMPLEMENTATION_AGENTS = {key for key, profile in AGENT_PROFILES.items() if profile["writes_code"]} | {"testing", "security"}
 IMPLEMENTATION_TERMS = {
     "build", "create", "implement", "update", "fix", "add", "write", "develop", "api", "ui",
     "frontend", "backend", "database", "schema", "test", "component", "endpoint", "model",
