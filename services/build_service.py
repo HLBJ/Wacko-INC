@@ -4,7 +4,7 @@ from pathlib import Path
 from database.db import SessionLocal
 from database.models import BuildRun, Project
 from database.time_utils import utc_now
-from services.agent_permissions import _allowed_extensions_for
+from services.agent_permissions import MANAGER_EXTENSIONS, _allowed_extensions_for
 from services.command_runner import run_command
 from services.file_writer import resolve_output_dir
 from services.git_service import current_branch_for_path
@@ -93,9 +93,9 @@ def choose_fix_agent(
         chosen = "backend"
 
     allowed = _allowed_extensions_for(chosen, stack)
-    assert allowed, (
-        f"choose_fix_agent computed '{chosen}', which has no write permissions at all under stack '{stack}'. "
-        "A build-repair task must always be assigned to a role that can actually write the fix."
+    assert allowed - MANAGER_EXTENSIONS, (
+        f"choose_fix_agent computed '{chosen}', which has no real code-writing permissions under stack '{stack}' "
+        "(only doc-only extensions, if any). A build-repair task must always be assigned to a role that can actually write the fix."
     )
     return chosen
 

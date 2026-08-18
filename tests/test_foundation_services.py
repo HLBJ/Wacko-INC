@@ -2352,6 +2352,17 @@ def health():
         agent = choose_fix_agent("fastapi", {"output": "sqlalchemy.exc.OperationalError in models.py", "command": "pytest"}, None, None)
         self.assertEqual(agent, "database_builder")
 
+    def test_choose_fix_agent_rejects_doc_only_fallback_permissions_with_real_stack_data(self):
+        # Uses the real, unpatched _allowed_extensions_for against a live stack file
+        # (stacks/dotnet-api.json has no "frontend" entry in role_extensions, so it
+        # falls back to the doc-only MANAGER_EXTENSIONS set, which is non-empty but
+        # cannot write any real fix file). This proves the safety net rejects the
+        # doc-only fallback rather than treating "non-empty" as "can write a fix".
+        from services.build_service import choose_fix_agent
+
+        with self.assertRaises(AssertionError):
+            choose_fix_agent("dotnet-api", {"output": "vite build failed", "command": "npm run build"}, None, None)
+
     def test_gateway_health_lists_every_agent_profile_model(self):
         from agents.registry import AGENT_PROFILES
         from services.ai_gateway import gateway_health
