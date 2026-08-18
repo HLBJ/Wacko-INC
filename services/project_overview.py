@@ -13,33 +13,9 @@ from services.project_quality import audit_python_project
 from services.project_security import scan_project_security
 
 
-AGENT_DELIVERY_STAGE = {
-    "manager": "Plan and scope",
-    "designer": "Design before implementation",
-    "database": "Design before implementation",
-    "database_builder": "Implement specialist lane",
-    "frontend": "Implement specialist lane",
-    "backend": "Implement specialist lane",
-    "support": "Customer support lane",
-    "security": "Review and harden",
-    "testing": "Validate and regress",
-    "fullstack": "Integrate and accept",
-    "marketing": "Go-to-market lane",
-}
+AGENT_DELIVERY_STAGE = {key: profile["delivery_stage"] for key, profile in AGENT_PROFILES.items()}
 
-AGENT_RUN_PHASE = {
-    "manager": 0,
-    "designer": 5,
-    "database": 7,
-    "database_builder": 9,
-    "frontend": 10,
-    "backend": 10,
-    "support": 15,
-    "security": 20,
-    "testing": 20,
-    "fullstack": 30,
-    "marketing": 40,
-}
+AGENT_RUN_PHASE = {key: profile["run_phase"] for key, profile in AGENT_PROFILES.items()}
 
 
 def _project_path(project: Project) -> str:

@@ -620,19 +620,7 @@ def fallback_plan(goal: str, manager_output: str) -> dict:
     }
 
 
-AGENT_RUN_PHASE = {
-    "manager": 0,
-    "designer": 5,
-    "database": 7,
-    "database_builder": 9,
-    "frontend": 10,
-    "backend": 10,
-    "support": 15,
-    "security": 20,
-    "testing": 20,
-    "fullstack": 30,
-    "marketing": 40,
-}
+AGENT_RUN_PHASE = {key: profile["run_phase"] for key, profile in AGENT_PROFILES.items()}
 
 BLOCKING_RUN_STATUSES = {"FAILED", "NEEDS_CHANGES"}
 

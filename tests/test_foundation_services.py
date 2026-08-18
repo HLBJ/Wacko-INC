@@ -2207,6 +2207,16 @@ def health():
 
         self.assertIn("database_builder", AGENT_DELIVERY_STAGE)
 
+    def test_run_phase_tables_are_identical_and_derived_from_registry(self):
+        from agents.registry import AGENT_PROFILES
+        from services.company_service import AGENT_RUN_PHASE as COMPANY_PHASE
+        from services.project_overview import AGENT_DELIVERY_STAGE, AGENT_RUN_PHASE as OVERVIEW_PHASE
+
+        self.assertEqual(COMPANY_PHASE, OVERVIEW_PHASE)
+        for key, profile in AGENT_PROFILES.items():
+            self.assertEqual(COMPANY_PHASE[key], profile["run_phase"])
+            self.assertEqual(AGENT_DELIVERY_STAGE[key], profile["delivery_stage"])
+
     def test_default_tasks_split_database_into_architect_and_builder(self):
         from services.company_service import DEFAULT_TASKS
 
