@@ -1909,6 +1909,23 @@ def health():
             self.assertEqual(stack_registry.get_stack("widget", stacks_dir)["key"], "widget")
             self.assertIsNone(stack_registry.get_stack("missing", stacks_dir))
 
+    def test_load_stacks_warns_on_unknown_role_key(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            stacks_dir = Path(temp_dir)
+            (stacks_dir / "typo-stack.json").write_text(json.dumps({
+                "key": "typo-stack",
+                "name": "Typo Stack",
+                "description": "Has a typo'd role key.",
+                "role_extensions": {"backend": [".py"], "fronetnd": [".js"]},
+                "ownership": {"backend": ["app/**"]},
+            }), encoding="utf-8")
+
+            with self.assertLogs("services.stack_registry", level="WARNING") as captured:
+                loaded = stack_registry.load_stacks(stacks_dir)
+
+            self.assertIn("typo-stack", loaded)
+            self.assertTrue(any("fronetnd" in message for message in captured.output))
+
     def test_detect_stack_from_path_matches_builtin_fingerprints(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

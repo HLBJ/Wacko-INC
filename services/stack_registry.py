@@ -31,6 +31,12 @@ def load_stacks(stacks_dir: Path | None = None) -> dict[str, dict]:
             logger.warning("Skipping malformed stack file %s: missing field(s) %s", path, ", ".join(missing))
             continue
 
+        from agents.registry import AGENT_PROFILES
+
+        unknown_roles = (set(data.get("role_extensions", {})) | set(data.get("ownership", {}))) - set(AGENT_PROFILES.keys())
+        if unknown_roles:
+            logger.warning("Stack file %s references unknown role key(s): %s", path, ", ".join(sorted(unknown_roles)))
+
         data.setdefault("seed_files", {})
         data.setdefault("layers", {})
         data.setdefault("ownership", {})
