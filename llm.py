@@ -10,32 +10,41 @@ OLLAMA_URL = f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate"
 OLLAMA_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "99999"))
 OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "1600"))
 
-MODEL_ROLE_ALIASES = {
-    "frontend": "developer",
-    "backend": "developer",
-    "database": "developer",
-    "database_builder": "developer",
-    "fullstack": "developer",
-    "designer": "developer",
-    "marketing": "manager",
-    "support": "manager",
-}
+def _agent_profiles():
+    from agents.registry import AGENT_PROFILES
+    return AGENT_PROFILES
 
-DEFAULT_PREFLIGHT_ROLES = [
-    "manager",
-    "developer",
-    "frontend",
-    "backend",
-    "database",
-    "database_builder",
-    "fullstack",
-    "designer",
-    "reviewer",
-    "security",
-    "testing",
-    "marketing",
-    "support",
-]
+
+def _build_model_role_aliases() -> dict:
+    return {
+        key: profile["model_alias"]
+        for key, profile in _agent_profiles().items()
+        if profile["model_alias"] is not None
+    }
+
+
+def _build_default_preflight_roles() -> list:
+    return list(_agent_profiles().keys()) + ["developer", "reviewer"]
+
+
+def __getattr__(name):
+    # PEP 562 module-level lazy attribute: defers the agents.registry import until the
+    # first real access of MODEL_ROLE_ALIASES/DEFAULT_PREFLIGHT_ROLES, rather than at
+    # llm.py's own import time. agents.registry -> agents.developer.developer ->
+    # services.ai_gateway -> "from llm import ..." (and other modules further up that
+    # chain, e.g. services.agent_permissions / services.file_writer) can all be
+    # mid-initialization while llm.py itself is first loading, so computing these
+    # eagerly at module scope -- no matter where in the file -- can re-enter llm.py (or
+    # a module in the same chain) before it has finished executing. Lazy attribute access
+    # sidesteps this entirely because by the time anything actually reads
+    # llm.MODEL_ROLE_ALIASES / llm.DEFAULT_PREFLIGHT_ROLES, every module in the cycle has
+    # finished importing. Do not replace this with an eager module-level assignment, and
+    # do not move the agents.registry import out of _agent_profiles().
+    if name == "MODEL_ROLE_ALIASES":
+        return _build_model_role_aliases()
+    if name == "DEFAULT_PREFLIGHT_ROLES":
+        return _build_default_preflight_roles()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _settings() -> dict:
@@ -68,7 +77,7 @@ def model_for(role: str, fallback: str) -> str:
     settings = _settings()
     normalized_role = role.lower()
     candidate_roles = [normalized_role]
-    alias = MODEL_ROLE_ALIASES.get(normalized_role)
+    alias = _build_model_role_aliases().get(normalized_role)
     if alias and alias not in candidate_roles:
         candidate_roles.append(alias)
 
@@ -146,22 +155,10 @@ def ollama_health() -> dict:
 
 
 def model_preflight(required_roles: list[str] | None = None) -> dict:
-    roles = DEFAULT_PREFLIGHT_ROLES if required_roles is None else required_roles
-    fallbacks = {
-        "manager": "qwen2.5:3b",
-        "developer": "qwen2.5-coder:3b",
-        "frontend": "qwen2.5-coder:3b",
-        "backend": "qwen2.5-coder:3b",
-        "database": "qwen2.5-coder:3b",
-        "database_builder": "qwen2.5-coder:3b",
-        "fullstack": "qwen2.5-coder:3b",
-        "designer": "qwen2.5-coder:3b",
-        "reviewer": "qwen2.5:3b",
-        "security": "qwen2.5-coder:3b",
-        "testing": "qwen2.5-coder:3b",
-        "marketing": "qwen2.5:3b",
-        "support": "qwen2.5:3b",
-    }
+    roles = _build_default_preflight_roles() if required_roles is None else required_roles
+    fallbacks = {key: profile["model_fallback"] for key, profile in _agent_profiles().items()}
+    fallbacks["developer"] = "qwen2.5-coder:3b"
+    fallbacks["reviewer"] = "qwen2.5:3b"
     required_models = {
         role: model_for(role, fallbacks.get(role, "qwen2.5-coder:3b"))
         for role in roles

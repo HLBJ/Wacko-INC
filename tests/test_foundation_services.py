@@ -2301,6 +2301,23 @@ def health():
         self.assertIn("database_builder", project_overview.software_agents_for_test())
         self.assertNotIn("database", project_overview.software_agents_for_test())
 
+    def test_model_selection_tables_derive_from_registry(self):
+        from agents.registry import AGENT_PROFILES
+        from llm import DEFAULT_PREFLIGHT_ROLES, MODEL_ROLE_ALIASES, model_for
+
+        for key, profile in AGENT_PROFILES.items():
+            self.assertIn(key, DEFAULT_PREFLIGHT_ROLES)
+            if profile["model_alias"] is not None:
+                self.assertEqual(MODEL_ROLE_ALIASES.get(key), profile["model_alias"])
+            else:
+                self.assertNotIn(key, MODEL_ROLE_ALIASES)
+
+        self.assertIn("developer", DEFAULT_PREFLIGHT_ROLES)
+        self.assertIn("reviewer", DEFAULT_PREFLIGHT_ROLES)
+
+        with patch("llm._settings", return_value={"ollama_developer_model": "qwen2.5-coder:3b"}):
+            self.assertEqual(model_for("database_builder", "fallback-model"), "qwen2.5-coder:3b")
+
 
 if __name__ == "__main__":
     unittest.main()
