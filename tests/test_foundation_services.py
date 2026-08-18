@@ -2406,6 +2406,15 @@ def health():
                     f"{key} has no specific role_rules entry in ai_gateway.py (fell back to the generic default)",
                 )
 
+    def test_readme_lists_every_agent_profile_name(self):
+        from agents.registry import AGENT_PROFILES
+
+        readme_path = Path(__file__).resolve().parent.parent / "README.md"
+        content = readme_path.read_text(encoding="utf-8")
+
+        for key, profile in AGENT_PROFILES.items():
+            self.assertIn(profile["name"], content, f"{key}'s display name '{profile['name']}' is missing from README.md")
+
 
 if __name__ == "__main__":
     unittest.main()
