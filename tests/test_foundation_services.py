@@ -1325,6 +1325,30 @@ def health():
         self.assertEqual(overview["operating_plan"][0]["workflow"], "release_check")
         self.assertTrue(overview["operating_plan"][0]["can_run"])
 
+    def test_agent_profiles_have_complete_roster_fields(self):
+        from agents.registry import AGENT_PROFILES
+
+        required_fields = {"reports_to", "run_phase", "delivery_stage", "writes_code", "model_fallback"}
+        valid_reports_to = {"fullstack", "manager", "ceo"}
+
+        for key, profile in AGENT_PROFILES.items():
+            missing = required_fields - profile.keys()
+            self.assertFalse(missing, f"{key} is missing fields: {missing}")
+            self.assertIn(profile["reports_to"], valid_reports_to, f"{key} has invalid reports_to: {profile['reports_to']}")
+            self.assertIsInstance(profile["run_phase"], int, f"{key}'s run_phase must be an int")
+            self.assertIsInstance(profile["writes_code"], bool, f"{key}'s writes_code must be a bool")
+            self.assertIn("model_alias", profile, f"{key} is missing model_alias (use None if no alias)")
+
+        self.assertEqual(
+            {key for key, p in AGENT_PROFILES.items() if p["writes_code"]},
+            {"frontend", "backend", "database_builder"},
+        )
+        self.assertEqual(AGENT_PROFILES["database"]["run_phase"], 7)
+        self.assertEqual(AGENT_PROFILES["database_builder"]["run_phase"], 9)
+        self.assertEqual(AGENT_PROFILES["manager"]["reports_to"], "ceo")
+        self.assertEqual(AGENT_PROFILES["fullstack"]["reports_to"], "manager")
+        self.assertEqual(AGENT_PROFILES["frontend"]["reports_to"], "fullstack")
+
     def test_project_overview_readiness_names_top_gaps(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db = SessionLocal()

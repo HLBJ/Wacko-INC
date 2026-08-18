@@ -20,6 +20,12 @@ AGENT_PROFILES = {
             "Sprint planning",
             "Progress review"
         ],
+        "reports_to": "ceo",
+        "run_phase": 0,
+        "delivery_stage": "Plan and scope",
+        "writes_code": False,
+        "model_alias": None,
+        "model_fallback": "qwen2.5:3b",
         "handler": manager_agent
     },
     "frontend": {
@@ -31,6 +37,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns user workflows, Vue screens, interaction details, visual polish, and client-side quality.",
         "description": "Plans and implements Vue, Vuetify, PrimeVue, TypeScript, and UX work.",
         "capabilities": ["VueJS", "Vuetify", "PrimeVue", "JavaScript", "TypeScript", "UX"],
+        "reports_to": "fullstack",
+        "run_phase": 10,
+        "delivery_stage": "Implement specialist lane",
+        "writes_code": True,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
     "backend": {
@@ -42,6 +54,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns API behavior, domain services, backend integrations, auth flows, and operational correctness.",
         "description": "Plans and implements Python, .NET, ASP.NET Core, REST, EF, and auth work.",
         "capabilities": ["Python", ".NET 8", "ASP.NET Core", "Entity Framework", "REST APIs"],
+        "reports_to": "fullstack",
+        "run_phase": 10,
+        "delivery_stage": "Implement specialist lane",
+        "writes_code": True,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
     "fullstack": {
@@ -53,6 +71,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns cross-stack architecture, integration decisions, technical acceptance, and release readiness.",
         "description": "Reviews specialist engineering output, integrates frontend/backend/database work, and decides internal technical approvals before Manager review.",
         "capabilities": ["Architecture review", "Frontend review", "Backend review", "Database review", "Security/testing coordination", "Integration decisions"],
+        "reports_to": "manager",
+        "run_phase": 30,
+        "delivery_stage": "Integrate and accept",
+        "writes_code": False,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
     "database": {
@@ -64,6 +88,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns schema design, data modeling, indexing strategy, and migration planning as a written design doc.",
         "description": "Designs schemas and plans migrations as a written design doc; does not implement migration or model files.",
         "capabilities": ["Schema design", "Data modeling", "Indexing strategy", "Migration planning"],
+        "reports_to": "fullstack",
+        "run_phase": 7,
+        "delivery_stage": "Design before implementation",
+        "writes_code": False,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
     "database_builder": {
@@ -75,6 +105,12 @@ AGENT_PROFILES = {
         "task_focus": "Implements the schema design doc as real migration files, ORM models, and seed data.",
         "description": "Implements migrations, ORM models, and database setup per the architect's design doc.",
         "capabilities": ["Migrations", "ORM implementation", "Indexing", "Seed data"],
+        "reports_to": "fullstack",
+        "run_phase": 9,
+        "delivery_stage": "Implement specialist lane",
+        "writes_code": True,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
     "security": {
@@ -86,6 +122,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns threat review, secure defaults, privacy risk, dependency exposure, and hardening recommendations.",
         "description": "Reviews and fixes security risks, dependencies, secrets, privacy, and attack surface.",
         "capabilities": ["Code scanning", "Dependency audits", "Secrets detection", "Privacy reviews"],
+        "reports_to": "fullstack",
+        "run_phase": 20,
+        "delivery_stage": "Review and harden",
+        "writes_code": False,
+        "model_alias": None,
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": security_agent
     },
     "testing": {
@@ -97,6 +139,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns test strategy, meaningful coverage, regression protection, and reproducible validation commands.",
         "description": "Creates and updates unit, integration, UI, regression, and performance tests.",
         "capabilities": ["Unit tests", "Integration tests", "UI tests", "Regression tests"],
+        "reports_to": "fullstack",
+        "run_phase": 20,
+        "delivery_stage": "Validate and regress",
+        "writes_code": False,
+        "model_alias": None,
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": testing_agent
     },
     "marketing": {
@@ -108,6 +156,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns market research, positioning, launch messaging, campaign drafts, and customer acquisition angles.",
         "description": "Researches markets and drafts campaigns, ads, landing pages, and posts.",
         "capabilities": ["Competitor analysis", "Keyword research", "Blog posts", "Ads"],
+        "reports_to": "manager",
+        "run_phase": 40,
+        "delivery_stage": "Go-to-market lane",
+        "writes_code": False,
+        "model_alias": "manager",
+        "model_fallback": "qwen2.5:3b",
         "handler": manager_agent
     },
     "support": {
@@ -119,6 +173,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns ticket triage, customer-ready responses, knowledge reuse, and product escalation quality.",
         "description": "Classifies tickets, drafts responses, and escalates unresolved issues.",
         "capabilities": ["Ticket triage", "Knowledge base search", "Auto replies", "Dev ticket creation"],
+        "reports_to": "fullstack",
+        "run_phase": 15,
+        "delivery_stage": "Customer support lane",
+        "writes_code": False,
+        "model_alias": "manager",
+        "model_fallback": "qwen2.5:3b",
         "handler": manager_agent
     },
     "designer": {
@@ -130,6 +190,12 @@ AGENT_PROFILES = {
         "task_focus": "Owns the UX vision, layout and interaction decisions, and hands off approved mockups for engineering to implement.",
         "description": "Creates UX mockups and design specs before implementation begins.",
         "capabilities": ["UX design", "Layout & typography", "Interaction design", "Design systems"],
+        "reports_to": "fullstack",
+        "run_phase": 5,
+        "delivery_stage": "Design before implementation",
+        "writes_code": False,
+        "model_alias": "developer",
+        "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
 }
