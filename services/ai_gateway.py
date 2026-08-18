@@ -28,6 +28,11 @@ class GatewayResponseError(ValueError):
     pass
 
 
+def _agent_profiles():
+    from agents.registry import AGENT_PROFILES
+    return AGENT_PROFILES
+
+
 def gateway_health() -> dict[str, Any]:
     health = ollama_health()
     return {
@@ -36,16 +41,12 @@ def gateway_health() -> dict[str, Any]:
         "local_only": True,
         "ollama": health,
         "models": {
-            "manager": model_for("manager", "qwen2.5:3b"),
+            **{
+                key: model_for(key, profile["model_fallback"])
+                for key, profile in _agent_profiles().items()
+            },
             "developer": model_for("developer", "qwen2.5-coder:3b"),
-            "frontend": model_for("frontend", "qwen2.5-coder:3b"),
-            "backend": model_for("backend", "qwen2.5-coder:3b"),
-            "database": model_for("database", "qwen2.5-coder:3b"),
-            "database_builder": model_for("database_builder", "qwen2.5-coder:3b"),
-            "fullstack": model_for("fullstack", "qwen2.5-coder:3b"),
             "reviewer": model_for("reviewer", "qwen2.5:3b"),
-            "security": model_for("security", "qwen2.5-coder:3b"),
-            "testing": model_for("testing", "qwen2.5-coder:3b"),
         },
         "contract": JSON_CONTRACT,
     }

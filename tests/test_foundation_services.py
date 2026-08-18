@@ -2339,6 +2339,45 @@ def health():
         for agent_key in ENGINEERING_AGENTS:
             self.assertIn(agent_key.replace("_", " "), reporting_clause)
 
+    def test_choose_fix_agent_rejects_a_role_with_no_write_permissions(self):
+        from services.build_service import choose_fix_agent
+
+        with patch("services.build_service._allowed_extensions_for", return_value=set()):
+            with self.assertRaises(AssertionError):
+                choose_fix_agent("fastapi", {"output": "generic failure", "command": "pytest"}, None, None)
+
+    def test_choose_fix_agent_still_returns_database_builder_for_schema_failures(self):
+        from services.build_service import choose_fix_agent
+
+        agent = choose_fix_agent("fastapi", {"output": "sqlalchemy.exc.OperationalError in models.py", "command": "pytest"}, None, None)
+        self.assertEqual(agent, "database_builder")
+
+    def test_gateway_health_lists_every_agent_profile_model(self):
+        from agents.registry import AGENT_PROFILES
+        from services.ai_gateway import gateway_health
+
+        with patch("services.ai_gateway.ollama_health", return_value={"ok": False}):
+            health = gateway_health()
+
+        for key in AGENT_PROFILES:
+            self.assertIn(key, health["models"], f"{key} is missing from gateway_health()'s models dict")
+
+    def test_role_rules_and_role_summary_cover_every_non_manager_handled_role(self):
+        from agents.manager.manager import manager_agent
+        from agents.registry import AGENT_PROFILES
+        from services.agent_permissions import ROLE_SUMMARY
+        from services.ai_gateway import structured_file_change_prompt
+
+        for key, profile in AGENT_PROFILES.items():
+            self.assertIn(key, ROLE_SUMMARY, f"{key} is missing a ROLE_SUMMARY entry")
+            if profile["handler"] is not manager_agent:
+                prompt = structured_file_change_prompt(key, "placeholder task")
+                generic_fallback = "- Preserve the existing architecture and update only files required for the task.\n"
+                self.assertNotIn(
+                    generic_fallback, prompt,
+                    f"{key} has no specific role_rules entry in ai_gateway.py (fell back to the generic default)",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

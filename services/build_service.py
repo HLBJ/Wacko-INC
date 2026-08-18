@@ -4,6 +4,7 @@ from pathlib import Path
 from database.db import SessionLocal
 from database.models import BuildRun, Project
 from database.time_utils import utc_now
+from services.agent_permissions import _allowed_extensions_for
 from services.command_runner import run_command
 from services.file_writer import resolve_output_dir
 from services.git_service import current_branch_for_path
@@ -79,16 +80,24 @@ def choose_fix_agent(
     combined = f"{command}\n{output}\n{quality_text}\n{security_text}"
 
     if "wacko security review" in command or any(token in combined for token in ["hardcoded", "secret", "credential", "cors", "private key"]):
-        return "security"
-    if stack in {"vue"} or "npm" in command or "vite" in combined or "frontend/" in combined or ".vue" in combined:
-        return "frontend"
-    if any(token in combined for token in ["database.py", "models.py", "migration", "sqlalchemy", "dbcontext", "schema", "jsonb", "get_db"]):
-        return "database_builder"
-    if "pytest" in command and not any(token in combined for token in ["importerror", "modulenotfounderror", "attributeerror", "app/", "backend/app/"]):
-        return "testing"
-    if any(token in combined for token in ["test_", "assert ", "fixture"]):
-        return "testing"
-    return "backend"
+        chosen = "security"
+    elif stack in {"vue"} or "npm" in command or "vite" in combined or "frontend/" in combined or ".vue" in combined:
+        chosen = "frontend"
+    elif any(token in combined for token in ["database.py", "models.py", "migration", "sqlalchemy", "dbcontext", "schema", "jsonb", "get_db"]):
+        chosen = "database_builder"
+    elif "pytest" in command and not any(token in combined for token in ["importerror", "modulenotfounderror", "attributeerror", "app/", "backend/app/"]):
+        chosen = "testing"
+    elif any(token in combined for token in ["test_", "assert ", "fixture"]):
+        chosen = "testing"
+    else:
+        chosen = "backend"
+
+    allowed = _allowed_extensions_for(chosen, stack)
+    assert allowed, (
+        f"choose_fix_agent computed '{chosen}', which has no write permissions at all under stack '{stack}'. "
+        "A build-repair task must always be assigned to a role that can actually write the fix."
+    )
+    return chosen
 
 
 def format_fix_summary(
