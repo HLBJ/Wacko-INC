@@ -228,36 +228,27 @@ const approvalCommentsByFile = computed(() => {
 const approvalVisibleDiffSections = computed(() =>
   approvalDiffSections.value.filter((section) => approvalChangedFiles.value.includes(section.file))
 );
-const fallbackAgentProfiles = {
-  manager: { name: "Manager Agent", title: "Executive Program Director", years_experience: 24 },
-  fullstack: { name: "Senior Fullstack Engineer", title: "Principal Fullstack Integrator", years_experience: 25 },
-  frontend: { name: "Frontend Agent", title: "Principal Frontend Architect", years_experience: 22 },
-  backend: { name: "Backend Agent", title: "Principal Backend Architect", years_experience: 23 },
-  database: { name: "Database Agent", title: "Principal Data Architect", years_experience: 23 },
-  database_builder: { name: "Database Builder Agent", title: "Principal Database Engineer", years_experience: 22 },
-  security: { name: "Security Agent", title: "Principal Security Engineer", years_experience: 24 },
-  testing: { name: "Testing Agent", title: "Principal QA Architect", years_experience: 22 },
-  marketing: { name: "Marketing Agent", title: "Principal Growth Strategist", years_experience: 21 },
-  support: { name: "Support Agent", title: "Principal Customer Support Lead", years_experience: 21 },
-  designer: { name: "Designer Agent", title: "Principal Product Designer", years_experience: 22 },
+const ORG_LEVEL_DESCRIPTIONS = {
+  CEO: "Approves strategy, plans, major scope, release, and business decisions.",
+  "Manager Agent": "Owns market direction, sprint planning, delegation, readiness, and company reporting.",
+  "Senior Fullstack Engineer": "Approves specialist engineering work before it reaches Manager review.",
 };
-const agentHierarchy = computed(() => [
-  {
-    label: "CEO",
-    description: "Approves strategy, plans, major scope, release, and business decisions.",
-    agents: [agentRoleLabel("manager")],
-  },
-  {
-    label: agentRoleLabel("manager"),
-    description: "Owns market direction, sprint planning, delegation, readiness, and company reporting.",
-    agents: [agentRoleLabel("fullstack"), agentRoleLabel("marketing")],
-  },
-  {
-    label: agentRoleLabel("fullstack"),
-    description: "Approves specialist engineering work before it reaches Manager review.",
-    agents: ["frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer"].map(agentRoleLabel),
-  },
-]);
+const ORG_LEVEL_ORDER = ["CEO", "Manager Agent", "Senior Fullstack Engineer"];
+const agentHierarchy = computed(() => {
+  const groups = {};
+  for (const agent of Object.values(state.agents || {})) {
+    const reportsTo = agent.reports_to;
+    if (!groups[reportsTo]) groups[reportsTo] = [];
+    groups[reportsTo].push(`${agent.title || agent.name}, ${agentYears(agent)}+ years`);
+  }
+  return ORG_LEVEL_ORDER
+    .filter((label) => groups[label])
+    .map((label) => ({
+      label,
+      description: ORG_LEVEL_DESCRIPTIONS[label] || "",
+      agents: groups[label],
+    }));
+});
 
 function loadTheme() {
   try {
@@ -947,7 +938,7 @@ function diffPreview(value) {
 }
 
 function agentProfile(key) {
-  return state.agents?.[key] || fallbackAgentProfiles[key] || { name: key || "Agent", title: key || "Agent", years_experience: 21 };
+  return state.agents?.[key] || { name: key || "Agent", title: key || "Agent", years_experience: 21 };
 }
 
 function agentYears(profile) {
@@ -1940,7 +1931,8 @@ onMounted(() => {
               <p class="muted">Specialists are reviewed internally so only company-level decisions reach the CEO queue.</p>
             </div>
           </div>
-          <div class="org-flow">
+          <p v-if="!agentHierarchy.length" class="muted">Loading organization chart…</p>
+          <div v-else class="org-flow">
             <article v-for="level in agentHierarchy" :key="level.label" class="org-level">
               <h4>{{ level.label }}</h4>
               <p>{{ level.description }}</p>
