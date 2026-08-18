@@ -4,6 +4,7 @@ from pathlib import Path
 
 from agents.registry import AGENT_PROFILES
 from llm import model_for, run_model
+from services.approval_routing import ENGINEERING_AGENTS
 from services.architecture_contract import contract_for_stack, detect_stack_from_path, write_contract
 from services.orchestrator import run_task
 from services.project_service import ProjectService
@@ -339,6 +340,8 @@ def submit_project_update(
 def create_manager_plan(goal: str, stack: str = "auto") -> dict:
     template_key, template = template_for(stack)
     roster = format_agent_roster()
+    agent_enum = "|".join(AGENT_PROFILES.keys())
+    engineering_roster = ", ".join(sorted(agent.replace("_", " ") for agent in ENGINEERING_AGENTS))
     prompt = f"""
 You are the Manager Agent for Wacko Inc, a local AI software development company.
 
@@ -368,7 +371,7 @@ Schema:
       "title": "task title",
       "description": "clear task details",
       "acceptance_criteria": "bullet-style definition of done for this specialist lane",
-      "assigned_agent": "manager|fullstack|frontend|backend|database|database_builder|designer|security|testing|marketing|support",
+      "assigned_agent": "{agent_enum}",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]
@@ -382,7 +385,7 @@ Rules:
 - Include security and testing tasks for software projects.
 - Include marketing/support tasks only when relevant.
 - Use Senior Fullstack Engineer for architecture integration, cross-stack review, release readiness, and coordination between frontend, backend, database, security, and testing.
-- Frontend, backend, database, database builder, security, testing, support, and designer report to Senior Fullstack Engineer for internal approvals.
+- {engineering_roster} report to Senior Fullstack Engineer for internal approvals.
 - Senior Fullstack Engineer and Marketing report to Manager for internal approvals.
 - Manager should only ask the CEO to approve plans, strategy, major scope decisions, and release/business decisions.
 - Implementation tasks must update the seeded project structure instead of inventing unrelated folders.
@@ -401,6 +404,7 @@ Rules:
 
 def create_update_plan(instructions: str, context: dict) -> dict:
     roster = format_agent_roster()
+    agent_enum = "|".join(AGENT_PROFILES.keys())
     prompt = f"""
 You are the Manager Agent for Wacko Inc.
 
@@ -427,7 +431,7 @@ Schema:
       "title": "task title",
       "description": "clear update task details",
       "acceptance_criteria": "bullet-style definition of done for this specialist lane",
-      "assigned_agent": "manager|fullstack|frontend|backend|database|database_builder|designer|security|testing|marketing|support",
+      "assigned_agent": "{agent_enum}",
       "priority": "HIGH|MEDIUM|LOW"
     }}
   ]

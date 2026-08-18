@@ -2318,6 +2318,27 @@ def health():
         with patch("llm._settings", return_value={"ollama_developer_model": "qwen2.5-coder:3b"}):
             self.assertEqual(model_for("database_builder", "fallback-model"), "qwen2.5-coder:3b")
 
+    def test_prompt_text_roster_mentions_stay_in_sync_with_registry(self):
+        from agents.registry import get_agent
+        from services.approval_routing import ENGINEERING_AGENTS
+        from services.orchestrator import build_agent_prompt
+
+        prompt = build_agent_prompt(
+            "Implement the ticketing schema",
+            "Create migrations and ORM models per the schema design doc.",
+            "- Migration files exist and apply cleanly.",
+            get_agent("database_builder"),
+            "C:/Project/Example",
+            "No context.",
+            "No memory.",
+            "No handoffs.",
+            "Use FastAPI.",
+            "fastapi",
+        )
+        reporting_clause = prompt.lower().split("reporting line:")[1].split(".")[0]
+        for agent_key in ENGINEERING_AGENTS:
+            self.assertIn(agent_key.replace("_", " "), reporting_clause)
+
 
 if __name__ == "__main__":
     unittest.main()

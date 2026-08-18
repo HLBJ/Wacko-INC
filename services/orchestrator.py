@@ -5,7 +5,7 @@ from database.db import SessionLocal
 from database.models import Task
 from services.architecture_contract import detect_stack_from_path, read_contract_text
 from services.agent_permissions import format_permission_prompt
-from services.approval_routing import create_routed_approval
+from services.approval_routing import ENGINEERING_AGENTS, create_routed_approval
 from services.file_writer import resolve_output_dir, write_agent_output
 from services.git_service import commit_if_changed, create_task_branch
 from services.project_memory import append_handoff, read_project_memory, read_recent_handoffs, update_project_memory
@@ -219,6 +219,7 @@ def build_agent_prompt(
         "- Complete the task details with real, reviewable output.\n"
         "- Leave a clear handoff for the next specialist."
     )
+    engineering_roster = ", ".join(sorted(agent.replace("_", " ") for agent in ENGINEERING_AGENTS))
     return f"""
 You are the {agent["name"]} in Wacko Inc, a local AI software company.
 
@@ -271,7 +272,7 @@ Rules:
 - Do not rewrite another agent's lane unless the task explicitly assigns integration or review work to you.
 - Act like a careful teammate: read prior decisions, avoid undoing another agent's work, and leave a useful handoff.
 - End with a structured handoff containing summary, files changed, assumptions, risks, and validation steps.
-- Reporting line: frontend, backend, database, database builder, security, testing, support, and designer report to the Senior Fullstack Engineer. Senior Fullstack Engineer and Marketing report to the Manager. Manager reports strategy and plans to the CEO.
+- Reporting line: {engineering_roster} report to the Senior Fullstack Engineer. Senior Fullstack Engineer and Marketing report to the Manager. Manager reports strategy and plans to the CEO.
 - Obey the architecture contract. If the task conflicts with it, explain the conflict in risks instead of silently breaking it.
 - When the task requires implementation, create or update real project files.
 - For a feature, system, dashboard, API, portal, or app task, write a connected vertical slice across multiple files when the stack needs it.

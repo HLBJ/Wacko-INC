@@ -10,7 +10,7 @@ from database.schema import migration_status
 from llm import model_preflight, ollama_health
 from services.ai_gateway import gateway_health
 from services.agent_permissions import validate_agent_file_write
-from services.approval_routing import reviewer_for_agent
+from services.approval_routing import ENGINEERING_AGENTS, reviewer_for_agent
 from services.job_queue import active_worker_count, max_concurrent_jobs
 from services.settings_service import get_settings
 
@@ -164,11 +164,8 @@ def smoke_test() -> dict:
         },
         {
             "name": "engineering reports to Senior Fullstack Engineer",
-            "ok": all(
-                reviewer_for_agent(agent) == "fullstack"
-                for agent in ("frontend", "backend", "database", "database_builder", "security", "testing", "support", "designer")
-            ),
-            "detail": "frontend, backend, database, database_builder, security, testing, support, designer",
+            "ok": all(reviewer_for_agent(agent) == "fullstack" for agent in ENGINEERING_AGENTS),
+            "detail": ", ".join(sorted(ENGINEERING_AGENTS)),
         },
         {
             "name": "Fullstack and Marketing report to Manager",
