@@ -232,6 +232,11 @@ def structured_file_change_prompt(role: str, task: str, feedback: str | None = N
         "developer": (
             "- Preserve the existing architecture and update only files required for the task.\n"
         ),
+        "coach": (
+            "- You are the Coach Agent. Analyze the provided evidence (rejections, build repairs, security findings) for one role.\n"
+            "- Judge whether the pattern is a repeated same-kind mistake (propose a prompt_addition) or varied/complex failures suggesting a capability ceiling (propose a model_upgrade).\n"
+            "- Always include a concrete suggested diff for the proposed change, not just a prose description.\n"
+        ),
     }.get(role, "- Preserve the existing architecture and update only files required for the task.\n")
     return f"""
 You are the {role} in a local AI software company.

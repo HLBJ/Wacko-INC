@@ -273,7 +273,7 @@ def run_project_build(
 
     failed = next((result for result in command_results if result["exit_code"] != 0), None)
     status = "FAILED" if failed else "PASSED"
-    last = failed or command_results[-1]
+    last = failed or (command_results[-1] if command_results else {"command": "no-op", "exit_code": 0})
     output = json.dumps(command_results, indent=2)
     completed = complete_build_run(build_run.id, status, last["command"], output, last["exit_code"])
 
@@ -311,5 +311,6 @@ def run_project_build(
         "branch_name": branch_name,
         "commands": command_results,
         "completeness": completeness,
+        "security": security,
         "fix_task_id": fix_task.id if fix_task else None,
     }

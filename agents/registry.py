@@ -198,6 +198,23 @@ AGENT_PROFILES = {
         "model_fallback": "qwen2.5-coder:3b",
         "handler": developer_agent
     },
+    "coach": {
+        "key": "coach",
+        "name": "Coach Agent",
+        "title": "Principal Performance Coach",
+        "years_experience": 21,
+        "seniority": "21 years analyzing engineering team performance, coaching improvement, and translating recurring mistakes into concrete process fixes.",
+        "task_focus": "Reviews rejected approvals, build repairs, and security findings across every role, and proposes prompt or model-tier corrections.",
+        "description": "Analyzes agent performance history and drafts proposed prompt/model fixes for human approval.",
+        "capabilities": ["Performance pattern analysis", "Prompt-fix drafting", "Model-tier recommendations"],
+        "reports_to": "manager",
+        "run_phase": 25,
+        "delivery_stage": "Continuous improvement",
+        "writes_code": False,
+        "model_alias": "manager",
+        "model_fallback": "qwen2.5:3b",
+        "handler": manager_agent,
+    },
 }
 
 

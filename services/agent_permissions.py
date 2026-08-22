@@ -51,6 +51,7 @@ ROLE_SUMMARY = {
     "testing": "Test files, fixtures, quality scripts, and test documentation.",
     "marketing": "Landing pages, campaign copy, keyword research, and marketing docs.",
     "support": "Knowledge base, response drafts, support docs, and ticket artifacts.",
+    "coach": "Performance analysis notes and coaching proposal drafts — no source file ownership.",
 }
 
 

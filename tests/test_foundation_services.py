@@ -19,6 +19,11 @@ test_db = Path(__file__).with_name("test_aicompany.db")
 if test_db.exists():
     test_db.unlink()
 os.environ["DATABASE_URL"] = f"sqlite:///{test_db.as_posix()}"
+# Several tests below import route handlers directly from api.main (e.g.
+# `from api.main import list_agents`), which executes that module's top-level code
+# during test collection. Prevent the real background coach-scheduler thread from
+# starting against this test DB — see the matching guard in api/main.py.
+os.environ["WACKO_DISABLE_SCHEDULER"] = "1"
 
 from database.schema import ensure_schema
 from database.db import SessionLocal, engine
@@ -44,6 +49,24 @@ class FoundationServiceTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         engine.dispose()
+
+    def setUp(self):
+        # Task 7 wires TaskService.decide_approval and job_worker's security-finding
+        # path to call the real services.coach_service.enqueue_coach_review, which
+        # creates a Job row and can spawn a real subprocess via start_job_or_queue.
+        # This suite shares one on-disk SQLite DB across every test, so rejection
+        # and repair points behind the coaching threshold accumulate across
+        # unrelated tests: any pre-existing test that rejects an approval (or
+        # triggers a security finding) for a common role like "backend" could
+        # unintentionally cross the threshold and spawn a real subprocess. Patch
+        # enqueue_coach_review with a no-op by default for every test in this
+        # class; tests that specifically want to observe the call wrap it again
+        # with their own `with patch(...)` block, which takes precedence for the
+        # duration of that block and reverts to this default afterward.
+        for target in ("services.task_service.enqueue_coach_review", "services.job_worker.enqueue_coach_review"):
+            patcher = patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_settings_round_trip(self):
         settings = update_settings({
@@ -2092,6 +2115,24 @@ def health():
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(raised.exception.detail, "Install a JDK.")
 
+    def test_trigger_coach_review_endpoint_enqueues_job(self):
+        from api.main import trigger_coach_review
+
+        with patch("api.main.enqueue_coach_review", return_value=42) as mock_enqueue:
+            result = trigger_coach_review(target_role="backend")
+
+        mock_enqueue.assert_called_once_with("backend", "manual")
+        self.assertEqual(result, {"job_id": 42})
+
+    def test_trigger_coach_review_endpoint_defaults_to_full_roster(self):
+        from api.main import trigger_coach_review
+
+        with patch("api.main.enqueue_coach_review", return_value=7) as mock_enqueue:
+            result = trigger_coach_review(target_role=None)
+
+        mock_enqueue.assert_called_once_with(None, "manual")
+        self.assertEqual(result, {"job_id": 7})
+
     def test_designer_permissions_are_stack_independent(self):
         for stack_key in ("fastapi", "vue", "fastapi-vue", "dotnet-api", "auto"):
             self.assertEqual(
@@ -2437,6 +2478,782 @@ def health():
 
         for key, profile in AGENT_PROFILES.items():
             self.assertIn(profile["name"], content, f"{key}'s display name '{profile['name']}' is missing from README.md")
+
+    def test_coaching_proposal_model_has_expected_columns(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+
+        db = SessionLocal()
+        try:
+            proposal = CoachingProposal(
+                target_role="backend",
+                fix_type="prompt_addition",
+                trigger_reason="threshold",
+                evidence_summary="3 rejections citing hardcoded secrets.",
+                proposed_diff="- old line\n+ new line\n",
+            )
+            db.add(proposal)
+            db.commit()
+            db.refresh(proposal)
+
+            self.assertIsNotNone(proposal.id)
+            self.assertEqual(proposal.status, "PENDING")
+            self.assertIsNone(proposal.evidence_count_at_decision)
+            self.assertIsNone(proposal.approval_id)
+            self.assertIsNone(proposal.resulting_task_id)
+        finally:
+            db.close()
+
+    def test_coaching_settings_have_defaults(self):
+        from services.settings_service import get_settings
+
+        settings = get_settings()
+        self.assertEqual(settings["coaching_threshold"], 5)
+        self.assertEqual(settings["coaching_cooldown_days"], 14)
+        self.assertEqual(settings["coaching_review_interval_days"], 7)
+
+    def test_coach_role_is_registered_and_reports_to_manager(self):
+        from agents.registry import AGENT_PROFILES
+
+        self.assertIn("coach", AGENT_PROFILES)
+        profile = AGENT_PROFILES["coach"]
+        self.assertEqual(profile["reports_to"], "manager")
+        self.assertFalse(profile["writes_code"])
+
+    def test_coach_has_zero_write_permissions_under_every_stack(self):
+        from services.agent_permissions import MANAGER_EXTENSIONS, _allowed_extensions_for
+        from services.stack_registry import load_stacks
+
+        for stack_key in load_stacks():
+            allowed = _allowed_extensions_for("coach", stack_key)
+            self.assertEqual(allowed - MANAGER_EXTENSIONS, set(), f"coach has real write permissions under stack '{stack_key}', expected doc-only fallback")
+
+    def test_coach_covered_by_existing_roster_completeness_tests(self):
+        from agents.registry import AGENT_PROFILES
+        from services.agent_permissions import ROLE_SUMMARY
+
+        self.assertIn("coach", ROLE_SUMMARY)
+        self.assertIn("coach", AGENT_PROFILES)
+
+    def test_run_project_build_returns_security_findings(self):
+        from unittest.mock import patch
+
+        from services import build_service
+
+        fake_security = {"findings": [{"severity": "LOW", "message": "example finding"}]}
+        with patch("services.build_service.scan_project_security", return_value=fake_security), \
+             patch("services.build_service.audit_python_project", return_value=None), \
+             patch("services.build_service.audit_project_completeness", return_value=None), \
+             patch("services.build_service.run_command", return_value={"command": "true", "exit_code": 0, "output": "", "timed_out": False}), \
+             patch("services.build_service.build_commands", return_value=[]), \
+             patch("services.build_service.detect_stack", return_value="fastapi"), \
+             patch("services.build_service.current_branch_for_path", return_value="main"), \
+             patch("services.build_service.project_path_for", return_value="/tmp/example"):
+            from database.db import SessionLocal
+            from database.models import Project
+
+            db = SessionLocal()
+            try:
+                project = Project(name="Coach Security Test Project")
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+                project_id = project.id
+            finally:
+                db.close()
+
+            with patch("services.build_service.create_build_run") as mock_create_run, \
+                 patch("services.build_service.complete_build_run") as mock_complete_run:
+                mock_run = type("Run", (), {"id": 1})()
+                mock_create_run.return_value = mock_run
+                mock_complete_run.return_value = mock_run
+
+                result = build_service.run_project_build(project_id, project_path="/tmp/example", create_fix_task=False)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["security"], fake_security)
+
+    def test_run_build_with_repairs_records_security_job_event_for_any_severity(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import job_worker
+
+        job = MagicMock(id=1, project_id=1)
+        fake_build_result = {
+            "status": "PASSED",
+            "fix_task_id": None,
+            "security": {"findings": [{"severity": "LOW", "message": "example finding"}]},
+        }
+
+        with patch("services.job_worker.run_project_build", return_value=fake_build_result), \
+             patch("services.job_worker.record_job_event") as mock_record_event:
+            job_worker.run_build_with_repairs(job, {"max_fix_attempts": 1, "auto_fix": False})
+
+        security_calls = [
+            call for call in mock_record_event.call_args_list
+            if call.kwargs.get("level") == "SECURITY" or (len(call.args) >= 4 and call.args[3] == "SECURITY")
+        ]
+        self.assertTrue(security_calls, "Expected a JobEvent recorded with level='SECURITY' for a LOW-severity finding")
+
+    def _seed_task_with_rejected_approval(self, assigned_agent="backend", notes="hardcoded secret found"):
+        from database.db import SessionLocal
+        from database.models import Approval, Project, Task
+        from database.time_utils import utc_now
+
+        db = SessionLocal()
+        try:
+            project = Project(name="Coach Evidence Test Project")
+            db.add(project)
+            db.commit()
+            db.refresh(project)
+
+            task = Task(project_id=project.id, title="Example task", assigned_agent=assigned_agent)
+            db.add(task)
+            db.commit()
+            db.refresh(task)
+
+            approval = Approval(
+                task_id=task.id,
+                title="Review",
+                status="REJECTED",
+                decision_notes=notes,
+                decided_at=utc_now(),
+            )
+            db.add(approval)
+            db.commit()
+            db.refresh(approval)
+            return task.id
+        finally:
+            db.close()
+
+    def test_coach_service_counts_rejection_points_for_role(self):
+        from services import coach_service
+
+        # Other tests in the shared test database may already have created REJECTED
+        # approvals for these roles, so compare against a baseline instead of an
+        # absolute count to keep this test independent of suite execution order.
+        baseline_backend = coach_service.rejection_and_repair_points("backend", window_days=30)
+        baseline_frontend = coach_service.rejection_and_repair_points("frontend", window_days=30)
+        baseline_testing = coach_service.rejection_and_repair_points("testing", window_days=30)
+
+        self._seed_task_with_rejected_approval(assigned_agent="backend")
+        self._seed_task_with_rejected_approval(assigned_agent="backend")
+        self._seed_task_with_rejected_approval(assigned_agent="frontend")
+
+        self.assertEqual(coach_service.rejection_and_repair_points("backend", window_days=30), baseline_backend + 2)
+        self.assertEqual(coach_service.rejection_and_repair_points("frontend", window_days=30), baseline_frontend + 1)
+        self.assertEqual(coach_service.rejection_and_repair_points("testing", window_days=30), baseline_testing)
+
+    def test_coach_service_collects_rejection_evidence_text(self):
+        from services import coach_service
+
+        self._seed_task_with_rejected_approval(assigned_agent="backend", notes="hardcoded secret found")
+
+        evidence = coach_service.collect_evidence("backend", window_days=30)
+        self.assertTrue(any("hardcoded secret" in item for item in evidence["rejection_notes"]))
+        self.assertIsNotNone(evidence["project_id"])
+
+    def _clear_coaching_proposals(self, role="backend", fix_type="prompt_addition"):
+        # The full suite shares one on-disk SQLite DB across every test (and, since
+        # CoachingProposal rows for a given role/fix_type directly gate
+        # is_eligible_for_proposal's PENDING/REJECTED lookups rather than
+        # contributing to a count, a row left behind by an earlier eligibility or
+        # create_proposal test would silently flip later assertions in this same
+        # file depending on alphabetical test execution order. Clear any prior rows
+        # for this role/fix_type before seeding so each test starts from a known
+        # state regardless of what ran before it.
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+
+        db = SessionLocal()
+        try:
+            db.query(CoachingProposal).filter(
+                CoachingProposal.target_role == role, CoachingProposal.fix_type == fix_type
+            ).delete()
+            db.commit()
+        finally:
+            db.close()
+
+    def test_coach_repair_task_title_matches_build_service_constant(self):
+        from services import build_service
+
+        self.assertIn('"Fix failing build/test run"', open(build_service.__file__, encoding="utf-8").read())
+
+    def test_coach_service_dedup_blocks_pending_duplicate(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from services import coach_service
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+        db = SessionLocal()
+        try:
+            db.add(CoachingProposal(target_role="backend", fix_type="prompt_addition", trigger_reason="threshold", status="PENDING"))
+            db.commit()
+        finally:
+            db.close()
+
+        self.assertFalse(coach_service.is_eligible_for_proposal("backend", "prompt_addition", cooldown_days=14))
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+    def test_coach_service_cooldown_blocks_recent_rejection_with_unchanged_evidence(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from database.time_utils import utc_now
+        from services import coach_service
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+        self._seed_task_with_rejected_approval(assigned_agent="backend")
+        self._seed_task_with_rejected_approval(assigned_agent="backend")
+
+        # Use the REAL current count (which already includes the two rejections
+        # seeded above plus whatever "backend" evidence other tests left behind in
+        # the shared DB) instead of a hardcoded value, so evidence_count_at_decision
+        # always matches current_points exactly at this point and the "not greater
+        # than" cooldown check below is never a coincidence of suite ordering.
+        evidence_count_at_decision = coach_service.rejection_and_repair_points("backend", window_days=30)
+
+        db = SessionLocal()
+        try:
+            db.add(CoachingProposal(
+                target_role="backend",
+                fix_type="prompt_addition",
+                trigger_reason="threshold",
+                status="REJECTED",
+                evidence_count_at_decision=evidence_count_at_decision,
+                decided_at=utc_now(),
+            ))
+            db.commit()
+        finally:
+            db.close()
+
+        self.assertFalse(coach_service.is_eligible_for_proposal("backend", "prompt_addition", cooldown_days=14))
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+    def test_coach_service_fresh_evidence_reenables_eligibility_before_cooldown(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from database.time_utils import utc_now
+        from services import coach_service
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+        db = SessionLocal()
+        try:
+            db.add(CoachingProposal(
+                target_role="backend",
+                fix_type="prompt_addition",
+                trigger_reason="threshold",
+                status="REJECTED",
+                evidence_count_at_decision=1,
+                decided_at=utc_now(),
+            ))
+            db.commit()
+        finally:
+            db.close()
+
+        for _ in range(3):
+            self._seed_task_with_rejected_approval(assigned_agent="backend")
+
+        self.assertTrue(coach_service.is_eligible_for_proposal("backend", "prompt_addition", cooldown_days=14))
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+    def test_coach_service_create_proposal_persists_row(self):
+        from services import coach_service
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+        self._seed_task_with_rejected_approval(assigned_agent="backend", notes="hardcoded secret found")
+        evidence = coach_service.collect_evidence("backend", window_days=30)
+
+        fixed_response = "EVIDENCE SUMMARY:\ntest summary\nSUGGESTED DIFF:\ntest diff"
+        with patch("services.coach_service.run_model", return_value=fixed_response):
+            proposal = coach_service.create_proposal("backend", "prompt_addition", "threshold", evidence)
+
+        self.assertIsNotNone(proposal.id)
+        self.assertEqual(proposal.target_role, "backend")
+        self.assertEqual(proposal.status, "PENDING")
+        self.assertTrue(proposal.evidence_summary)
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+    def test_coach_service_enqueue_creates_pending_job(self):
+        from unittest.mock import patch
+
+        from database.db import SessionLocal
+        from database.models import Job
+        from services import coach_service
+
+        with patch("services.coach_service.start_job_or_queue") as mock_start:
+            job_id = coach_service.enqueue_coach_review("backend", "threshold")
+        mock_start.assert_called_once_with(job_id)
+
+        db = SessionLocal()
+        try:
+            job = db.query(Job).filter(Job.id == job_id).first()
+            self.assertIsNotNone(job)
+            self.assertEqual(job.job_type, "coach_review")
+            self.assertEqual(job.status, "PENDING")
+            import json
+            payload = json.loads(job.payload_json)
+            self.assertEqual(payload["target_role"], "backend")
+            self.assertEqual(payload["trigger_reason"], "threshold")
+        finally:
+            db.close()
+
+    def test_coach_service_enqueue_dedups_pending_job_for_same_target_role(self):
+        from unittest.mock import patch
+
+        from database.db import SessionLocal
+        from database.models import Job
+        from services import coach_service
+
+        # The shared test DB may already carry leftover PENDING coach_review jobs
+        # for "backend" from other tests (enqueue_coach_review is mocked/no-op
+        # elsewhere and never cleans up), so compare against a baseline count
+        # rather than asserting an absolute count of 1, keeping this order
+        # independent while still proving the second call creates zero new rows.
+        db = SessionLocal()
+        try:
+            baseline_count = db.query(Job).filter(Job.job_type == "coach_review").count()
+        finally:
+            db.close()
+
+        with patch("services.coach_service.start_job_or_queue"):
+            first_job_id = coach_service.enqueue_coach_review("backend", "threshold")
+            second_job_id = coach_service.enqueue_coach_review("backend", "threshold")
+
+        self.assertEqual(first_job_id, second_job_id)
+
+        db = SessionLocal()
+        try:
+            after_count = db.query(Job).filter(Job.job_type == "coach_review").count()
+        finally:
+            db.close()
+
+        # At most one new Job row should have been created across both calls,
+        # since the second call must dedup against the first's still-PENDING
+        # job (it may dedup against zero new rows if a leftover PENDING
+        # "backend" coach_review job from another test already matched on the
+        # very first call).
+        self.assertLessEqual(after_count, baseline_count + 1)
+
+    def test_run_coach_review_creates_proposal_when_eligible_and_over_threshold(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import coach_service
+
+        # The full suite shares one on-disk SQLite DB, and a leftover
+        # CoachingProposal row for backend/prompt_addition from an earlier
+        # (or later) test could flip is_eligible_for_proposal's PENDING/REJECTED
+        # lookups regardless of suite execution order, so clear it before and
+        # after seeding evidence for this specific role/fix_type.
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+        self._seed_task_with_rejected_approval(assigned_agent="backend", notes="hardcoded secret")
+        for _ in range(5):
+            self._seed_task_with_rejected_approval(assigned_agent="backend", notes="hardcoded secret again")
+
+        job = MagicMock(id=1, project_id=None)
+        with patch("services.coach_service._draft_proposal_text", return_value=("summary", "diff")):
+            result = coach_service.run_coach_review(job, {"target_role": "backend", "trigger_reason": "threshold"})
+
+        self.assertEqual(result["status"], "PROPOSAL_CREATED")
+
+        # run_coach_review must not just create a CoachingProposal row: it must also
+        # submit it for approval, so a real Approval exists and the proposal is
+        # linked to it (otherwise the proposal would sit at PENDING forever with no
+        # way for the CEO to ever decide on it).
+        from database.db import SessionLocal
+        from database.models import Approval, CoachingProposal
+
+        db = SessionLocal()
+        try:
+            proposal = db.query(CoachingProposal).filter(CoachingProposal.id == result["proposal_ids"][0]).first()
+            self.assertIsNotNone(proposal.approval_id)
+            approval = db.query(Approval).filter(Approval.id == proposal.approval_id).first()
+            self.assertIsNotNone(approval)
+            self.assertEqual(approval.status, "PENDING")
+        finally:
+            db.close()
+
+        self._clear_coaching_proposals("backend", "prompt_addition")
+
+    def test_job_worker_dispatches_coach_review(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import job_worker
+
+        with patch("services.job_worker.get_job") as mock_get_job, \
+             patch("services.job_worker.mark_running") as mock_mark_running, \
+             patch("services.job_worker.should_cancel", return_value=False), \
+             patch("services.job_worker.job_payload", return_value={"target_role": "backend", "trigger_reason": "threshold"}), \
+             patch("services.job_worker.record_job_event"), \
+             patch("services.job_worker.mark_completed") as mock_mark_completed, \
+             patch("services.job_worker.run_coach_review", return_value={"status": "NO_ACTION"}) as mock_run_coach_review, \
+             patch("services.job_worker.ensure_schema"), \
+             patch("services.job_worker.set_process_id"):
+            job = MagicMock(id=1, project_id=None, job_type="coach_review", title="Coach review")
+            mock_get_job.return_value = job
+            mock_mark_running.return_value = job
+
+            job_worker.run_job(1)
+
+        mock_run_coach_review.assert_called_once()
+        mock_mark_completed.assert_called_once()
+
+    def test_decide_approval_enqueues_coach_review_over_threshold(self):
+        from unittest.mock import patch
+
+        from services.task_service import TaskService
+
+        task_id = self._seed_task_with_rejected_approval(assigned_agent="backend")
+        for _ in range(5):
+            self._seed_task_with_rejected_approval(assigned_agent="backend")
+
+        from database.db import SessionLocal
+        from database.models import Approval
+
+        db = SessionLocal()
+        try:
+            approval = db.query(Approval).filter(Approval.task_id == task_id).first()
+            approval_id = approval.id
+        finally:
+            db.close()
+
+        with patch("services.task_service.enqueue_coach_review") as mock_enqueue:
+            TaskService.decide_approval(approval_id, "REJECTED", "another rejection")
+
+        mock_enqueue.assert_called_once()
+        args, kwargs = mock_enqueue.call_args
+        self.assertEqual((args + tuple(kwargs.values()))[0], "backend")
+
+    def test_decide_approval_does_not_enqueue_under_threshold(self):
+        from unittest.mock import patch
+
+        from services.task_service import TaskService
+
+        task_id = self._seed_task_with_rejected_approval(assigned_agent="frontend")
+
+        from database.db import SessionLocal
+        from database.models import Approval
+
+        db = SessionLocal()
+        try:
+            approval = db.query(Approval).filter(Approval.task_id == task_id).first()
+            approval_id = approval.id
+        finally:
+            db.close()
+
+        with patch("services.task_service.enqueue_coach_review") as mock_enqueue:
+            TaskService.decide_approval(approval_id, "REJECTED", "a single rejection")
+
+        mock_enqueue.assert_not_called()
+
+    def test_security_job_event_hook_does_not_trigger_for_low_severity(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import job_worker
+
+        job = MagicMock(id=1, project_id=1)
+        fake_build_result = {
+            "status": "PASSED",
+            "fix_task_id": None,
+            "security": {"findings": [{"severity": "LOW", "message": "example finding"}]},
+        }
+
+        with patch("services.job_worker.run_project_build", return_value=fake_build_result), \
+             patch("services.job_worker.record_job_event"), \
+             patch("services.job_worker.enqueue_coach_review") as mock_enqueue:
+            job_worker.run_build_with_repairs(job, {"max_fix_attempts": 1, "auto_fix": False})
+
+        mock_enqueue.assert_not_called()
+
+    def test_security_job_event_hook_triggers_immediate_coach_review_for_high_severity(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import job_worker
+
+        job = MagicMock(id=1, project_id=1)
+        fake_build_result = {
+            "status": "PASSED",
+            "fix_task_id": None,
+            "security": {"findings": [{"severity": "CRITICAL", "message": "example finding"}]},
+        }
+
+        with patch("services.job_worker.run_project_build", return_value=fake_build_result), \
+             patch("services.job_worker.record_job_event"), \
+             patch("services.job_worker.enqueue_coach_review") as mock_enqueue:
+            job_worker.run_build_with_repairs(job, {"max_fix_attempts": 1, "auto_fix": False})
+
+        mock_enqueue.assert_called_once()
+
+    def test_security_job_event_hook_enqueues_coach_review_at_most_once_per_build_job(self):
+        from unittest.mock import MagicMock, patch
+
+        from services import job_worker
+
+        job = MagicMock(id=1, project_id=1)
+        # The initial build attempt fails with a CRITICAL finding (and a fix
+        # task, so the repair retry loop runs), and the retry's rebuild also
+        # comes back with a qualifying finding. Both attempts independently
+        # qualify for a coach review, but coach_review_already_enqueued
+        # should cap the enqueue at exactly one call for this single
+        # run_build_with_repairs invocation.
+        initial_build_result = {
+            "status": "FAILED",
+            "fix_task_id": 999999,
+            "project_path": "/tmp/project",
+            "stack": "python",
+            "security": {"findings": [{"severity": "CRITICAL", "message": "initial finding"}]},
+        }
+        retry_build_result = {
+            "status": "PASSED",
+            "fix_task_id": None,
+            "security": {"findings": [{"severity": "HIGH", "message": "retry finding"}]},
+        }
+
+        with patch(
+            "services.job_worker.run_project_build",
+            side_effect=[initial_build_result, retry_build_result],
+        ), \
+             patch("services.job_worker.run_task", return_value={"status": "COMPLETED"}), \
+             patch("services.job_worker.record_job_event"), \
+             patch("services.job_worker.enqueue_coach_review") as mock_enqueue:
+            job_worker.run_build_with_repairs(job, {"max_fix_attempts": 1, "auto_fix": True})
+
+        mock_enqueue.assert_called_once()
+
+    @staticmethod
+    def _set_scheduler_setting_row(value):
+        # This suite shares one on-disk SQLite DB across every test (and across
+        # separate suite runs), and Setting.key is a unique column. Deleting any
+        # pre-existing "coach_last_scheduled_review_at" row before (re)inserting
+        # keeps these scheduler tests order-independent and safe to rerun, instead
+        # of risking a UNIQUE constraint failure or a stale row leaking from one
+        # test into another's assumptions.
+        from database.db import SessionLocal
+        from database.models import Setting
+
+        db = SessionLocal()
+        try:
+            db.query(Setting).filter(Setting.key == "coach_last_scheduled_review_at").delete()
+            if value is not None:
+                db.add(Setting(key="coach_last_scheduled_review_at", value=value))
+            db.commit()
+        finally:
+            db.close()
+
+    def test_scheduler_enqueues_when_interval_elapsed(self):
+        from unittest.mock import patch
+
+        from database.time_utils import utc_now
+        from services import coach_scheduler
+
+        self._set_scheduler_setting_row(utc_now().isoformat())
+
+        with patch("services.coach_scheduler.get_settings", return_value={"coaching_review_interval_days": 0}), \
+             patch("services.coach_scheduler.enqueue_coach_review") as mock_enqueue:
+            result = coach_scheduler.maybe_run_scheduled_review()
+
+        self.assertTrue(result)
+        mock_enqueue.assert_called_once_with(None, "scheduled")
+
+    def test_scheduler_skips_when_interval_not_elapsed(self):
+        from unittest.mock import patch
+
+        from database.time_utils import utc_now
+        from services import coach_scheduler
+
+        self._set_scheduler_setting_row(utc_now().isoformat())
+
+        with patch("services.coach_scheduler.get_settings", return_value={"coaching_review_interval_days": 7}), \
+             patch("services.coach_scheduler.enqueue_coach_review") as mock_enqueue:
+            result = coach_scheduler.maybe_run_scheduled_review()
+
+        self.assertFalse(result)
+        mock_enqueue.assert_not_called()
+
+    def test_scheduler_runs_first_time_with_no_prior_setting(self):
+        from unittest.mock import patch
+
+        from services import coach_scheduler
+
+        self._set_scheduler_setting_row(None)
+
+        with patch("services.coach_scheduler.get_settings", return_value={"coaching_review_interval_days": 7}), \
+             patch("services.coach_scheduler.enqueue_coach_review") as mock_enqueue:
+            result = coach_scheduler.maybe_run_scheduled_review()
+
+        self.assertTrue(result)
+        mock_enqueue.assert_called_once_with(None, "scheduled")
+
+    def _seed_project(self):
+        from database.db import SessionLocal
+        from database.models import Project
+
+        db = SessionLocal()
+        try:
+            project = Project(name="Coach Lifecycle Test Project")
+            db.add(project)
+            db.commit()
+            db.refresh(project)
+            return project.id
+        finally:
+            db.close()
+
+    def test_submit_proposal_for_approval_creates_ceo_approval(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from services import coach_service
+
+        project_id = self._seed_project()
+        db = SessionLocal()
+        try:
+            proposal = CoachingProposal(target_role="backend", fix_type="prompt_addition", trigger_reason="threshold", evidence_summary="3 rejections", proposed_diff="+ new rule", project_id=project_id)
+            db.add(proposal)
+            db.commit()
+            db.refresh(proposal)
+            proposal_id = proposal.id
+        finally:
+            db.close()
+
+        approval = coach_service.submit_proposal_for_approval(proposal_id)
+
+        self.assertEqual(approval.assigned_reviewer, "ceo")
+
+        db = SessionLocal()
+        try:
+            refreshed = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            self.assertEqual(refreshed.approval_id, approval.id)
+        finally:
+            db.close()
+
+    def test_apply_approved_proposal_files_task_with_diff(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from services import coach_service
+
+        project_id = self._seed_project()
+        db = SessionLocal()
+        try:
+            proposal = CoachingProposal(target_role="backend", fix_type="prompt_addition", trigger_reason="threshold", evidence_summary="3 rejections", proposed_diff="+ never hardcode secrets", project_id=project_id)
+            db.add(proposal)
+            db.commit()
+            db.refresh(proposal)
+            proposal_id = proposal.id
+        finally:
+            db.close()
+
+        task = coach_service.apply_approved_proposal(proposal_id)
+
+        self.assertEqual(task.assigned_agent, "backend")
+        self.assertIn("never hardcode secrets", task.description)
+
+        db = SessionLocal()
+        try:
+            refreshed = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            self.assertEqual(refreshed.resulting_task_id, task.id)
+        finally:
+            db.close()
+
+    def test_mark_proposal_rejected_stores_evidence_snapshot(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from services import coach_service
+
+        db = SessionLocal()
+        try:
+            proposal = CoachingProposal(target_role="backend", fix_type="prompt_addition", trigger_reason="threshold")
+            db.add(proposal)
+            db.commit()
+            db.refresh(proposal)
+            proposal_id = proposal.id
+        finally:
+            db.close()
+
+        coach_service.mark_proposal_rejected(proposal_id, current_evidence_count=4)
+
+        db = SessionLocal()
+        try:
+            refreshed = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            self.assertEqual(refreshed.status, "REJECTED")
+            self.assertEqual(refreshed.evidence_count_at_decision, 4)
+            self.assertIsNotNone(refreshed.decided_at)
+        finally:
+            db.close()
+
+    def test_coach_agent_full_loop_evidence_to_applied_task(self):
+        from unittest.mock import patch
+
+        from database.db import SessionLocal
+        from database.models import Approval, CoachingProposal
+        from services import coach_service
+        from services.task_service import TaskService
+
+        # The full suite shares one on-disk SQLite DB, and this test seeds six
+        # REJECTED approvals that permanently raise rejection_and_repair_points
+        # for whichever role they target -- other coach tests (the cooldown and
+        # fresh-evidence eligibility tests) hardcode assumptions about
+        # "backend"'s absolute rejection count rather than using a baseline
+        # delta, so seeding against "backend" here would silently break them
+        # depending on suite execution order. Use "security" instead: it is
+        # untouched by any other coach test, and COACH_TARGET_FILE_OWNER maps
+        # every fix_type to "backend" regardless of target_role anyway, so the
+        # resulting task's assigned_agent assertion below is unaffected.
+        #
+        # Also clear any leftover CoachingProposal row for this role/fix_type
+        # before and after this test's own run_coach_review call, since a
+        # leftover PENDING/REJECTED row would flip is_eligible_for_proposal's
+        # lookups regardless of suite execution order.
+        self._clear_coaching_proposals("security", "prompt_addition")
+
+        for _ in range(6):
+            self._seed_task_with_rejected_approval(assigned_agent="security", notes="hardcoded secret found again")
+
+        with patch("services.coach_service._draft_proposal_text", return_value=("Repeated hardcoded-secret rejections.", "+ never hardcode secrets, use env vars")):
+            job = type("Job", (), {"id": 1, "project_id": None})()
+            result = coach_service.run_coach_review(job, {"target_role": "security", "trigger_reason": "threshold"})
+
+        self.assertEqual(result["status"], "PROPOSAL_CREATED")
+        proposal_id = result["proposal_ids"][0]
+
+        db = SessionLocal()
+        try:
+            proposal = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            approval_id = proposal.approval_id
+        finally:
+            db.close()
+        self.assertIsNotNone(approval_id)  # run_coach_review already submitted this proposal for approval
+
+        with patch("services.coach_service.apply_approved_proposal") as mock_apply:
+            TaskService.decide_approval(approval_id, "APPROVED", "Looks right, approved.")
+        mock_apply.assert_called_once_with(proposal_id)
+
+        db = SessionLocal()
+        try:
+            proposal = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            self.assertEqual(proposal.status, "PENDING")  # mocked apply_approved_proposal never ran the real status flip
+        finally:
+            db.close()
+
+        task = coach_service.apply_approved_proposal(proposal_id)
+        self.assertEqual(task.assigned_agent, "backend")
+        self.assertIn("never hardcode secrets", task.description)
+
+        db = SessionLocal()
+        try:
+            proposal = db.query(CoachingProposal).filter(CoachingProposal.id == proposal_id).first()
+            self.assertEqual(proposal.status, "APPROVED")
+            self.assertEqual(proposal.resulting_task_id, task.id)
+        finally:
+            db.close()
+
+        self._clear_coaching_proposals("security", "prompt_addition")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ from agents.registry import AGENT_PROFILES
 from database.db import SessionLocal
 from database.models import AgentRun, Approval, Task
 from database.time_utils import utc_now
+from services.coach_service import enqueue_coach_review, rejection_and_repair_points
+from services.settings_service import get_settings
 
 
 def normalize_assigned_agent(agent_key: str | None) -> str:
@@ -207,9 +209,59 @@ class TaskService:
             approval.decided_at = utc_now()
             db.commit()
             db.refresh(approval)
-            return approval
+            task_id = approval.task_id
         finally:
             db.close()
+
+        if status == "REJECTED":
+            db = SessionLocal()
+            try:
+                task = db.query(Task).filter(Task.id == task_id).first()
+                role = task.assigned_agent if task else None
+            finally:
+                db.close()
+
+            if role:
+                threshold = get_settings()["coaching_threshold"]
+                if rejection_and_repair_points(role, window_days=30) >= threshold:
+                    enqueue_coach_review(role, "threshold")
+
+        from database.models import CoachingProposal as CoachingProposalModel
+
+        db = SessionLocal()
+        try:
+            proposal = db.query(CoachingProposalModel).filter(CoachingProposalModel.approval_id == approval_id).first()
+            proposal_id = proposal.id if proposal else None
+            proposal_role = proposal.target_role if proposal else None
+        finally:
+            db.close()
+
+        if proposal_id is not None:
+            from services.coach_service import apply_approved_proposal, mark_proposal_rejected
+
+            if status == "APPROVED":
+                apply_approved_proposal(proposal_id)
+            elif status == "REJECTED":
+                current_count = rejection_and_repair_points(proposal_role, window_days=30) if proposal_role else 0
+                mark_proposal_rejected(proposal_id, current_count)
+
+        db = SessionLocal()
+        try:
+            applied_proposal = db.query(CoachingProposalModel).filter(CoachingProposalModel.resulting_task_id == task_id).first()
+            applied_proposal_id = applied_proposal.id if applied_proposal else None
+        finally:
+            db.close()
+
+        if applied_proposal_id is not None and status == "APPROVED":
+            db = SessionLocal()
+            try:
+                proposal = db.query(CoachingProposalModel).filter(CoachingProposalModel.id == applied_proposal_id).first()
+                proposal.status = "APPLIED"
+                db.commit()
+            finally:
+                db.close()
+
+        return approval
 
     @staticmethod
     def list_approvals():

@@ -29,6 +29,9 @@ DEFAULT_SETTINGS = {
     "smtp_username": os.getenv("SMTP_USERNAME", ""),
     "smtp_password": os.getenv("SMTP_PASSWORD", ""),
     "smtp_from_email": os.getenv("SMTP_FROM_EMAIL", ""),
+    "coaching_threshold": "5",
+    "coaching_cooldown_days": "14",
+    "coaching_review_interval_days": "7",
 }
 
 
@@ -39,7 +42,7 @@ def _serialize(value) -> str:
 
 
 def _typed(key: str, value: str):
-    if key in {"max_fix_attempts", "max_autopilot_cycles", "max_concurrent_jobs", "smtp_port", "ollama_num_predict", "wacko_port"}:
+    if key in {"max_fix_attempts", "max_autopilot_cycles", "max_concurrent_jobs", "smtp_port", "ollama_num_predict", "wacko_port", "coaching_threshold", "coaching_cooldown_days", "coaching_review_interval_days"}:
         try:
             return int(value)
         except (TypeError, ValueError):

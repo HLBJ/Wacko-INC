@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
@@ -26,6 +27,7 @@ from services.approval_routing import reviewer_for_agent, reviewer_label
 from services.approval_service import approval_review_package, create_comment, delete_comment, format_review_feedback, list_comments_for_approval
 from services.architecture_contract import ensure_project_contract
 from services.backup_service import create_backup, list_backups, restore_backup
+from services.coach_service import enqueue_coach_review
 from services.company_report import build_company_digest, save_company_digest
 from services.email_service import list_outbox, queue_email, send_email, send_queued
 from services.finance_service import create_finance_entry, finance_summary, list_finance_entries
@@ -51,12 +53,25 @@ from services.settings_service import get_settings, update_settings
 from services.support_service import create_ticket, escalate_ticket, list_tickets, triage_ticket, update_ticket
 from services.system_blueprint import ensure_project_blueprint
 from services.task_service import TaskService, agent_roles_for_project_tasks, agent_roles_for_task
+from services.coach_scheduler import start_scheduler_thread
 
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 
 ensure_schema()
+
+# `tests/test_foundation_services.py` imports several route handlers directly from this
+# module (e.g. `from api.main import list_agents`), which triggers this module's
+# top-level code — including this scheduler start-up — during test collection. That
+# test file points DATABASE_URL at a temporary on-disk SQLite DB shared across every
+# test in the suite; a real background thread polling/writing against it during tests
+# would be wasteful at best and a source of order-dependent flakiness at worst. The
+# test file sets WACKO_DISABLE_SCHEDULER=1 before importing anything, so the guard
+# below keeps the thread from ever starting under the test suite while still starting
+# normally when the API process boots for real.
+if not os.environ.get("WACKO_DISABLE_SCHEDULER"):
+    start_scheduler_thread()
 
 app = FastAPI(title="Wacko Inc OS", version="0.1.0")
 
@@ -286,6 +301,12 @@ def company_digest():
 @app.post("/api/company/digest/save")
 def save_digest():
     return save_company_digest()
+
+
+@app.post("/api/admin/coach/review")
+def trigger_coach_review(target_role: str | None = None):
+    job_id = enqueue_coach_review(target_role, "manual")
+    return {"job_id": job_id}
 
 
 @app.post("/api/backups")

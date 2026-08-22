@@ -69,11 +69,13 @@ A local-first control panel for running a small AI software company from one mac
 - Testing Agent
 - Marketing Agent
 - Support Agent
+- Coach Agent
 
 Reporting line:
 
 - Frontend, Backend, Database, Database Builder, Security, Testing, Support, and Designer report to the Senior Fullstack Engineer for internal technical approval.
 - Senior Fullstack Engineer and Marketing report to the Manager for internal business/readiness approval.
+- Coach Agent reports to the Manager with performance analysis and proposed prompt/model fixes.
 - Manager reports plans, strategy, scope, and release/business decisions to the CEO.
 
 ## Run locally

@@ -261,3 +261,21 @@ class MetricEntry(Base):
     notes = Column(Text, default="")
     recorded_at = Column(DateTime, default=utc_now)
     created_at = Column(DateTime, default=utc_now)
+
+
+class CoachingProposal(Base):
+    __tablename__ = "coaching_proposals"
+
+    id = Column(Integer, primary_key=True)
+    target_role = Column(String, nullable=False)
+    fix_type = Column(String, nullable=False)
+    trigger_reason = Column(String, nullable=False)
+    evidence_summary = Column(Text, default="")
+    proposed_diff = Column(Text, default="")
+    evidence_count_at_decision = Column(Integer, nullable=True)
+    status = Column(String, default="PENDING")
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
+    approval_id = Column(Integer, ForeignKey("approvals.id"), nullable=True)
+    resulting_task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    decided_at = Column(DateTime, nullable=True)

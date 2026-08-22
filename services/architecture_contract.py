@@ -40,6 +40,7 @@ def contract_for_stack(project_name: str, stack: str, goal: str = "") -> dict:
             "fullstack": ["cross-cutting integration review", "release readiness sign-off"],
             "marketing": ["marketing/**", "campaign drafts and launch messaging"],
             "support": ["support/**", "customer-facing ticket responses and escalations"],
+            "coach": ["performance analysis notes", "coaching proposal drafts"],
         },
         "forbidden_patterns": [
             "Do not use one class as both persistence model and API request/response schema when the framework expects separate layers.",
