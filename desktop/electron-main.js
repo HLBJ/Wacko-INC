@@ -1,8 +1,9 @@
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
+const { ensureModelsDownloaded } = require("./model-downloader");
 
 const ROOT = path.resolve(__dirname, "..");
 const APP_ICON = path.join(__dirname, "assets", "icon.png");
@@ -39,6 +40,7 @@ const OLLAMA_URL = (process.env.OLLAMA_BASE_URL || `http://${OLLAMA_HOST}`).repl
 const START_OLLAMA = process.env.WACKO_START_OLLAMA !== "false";
 const KEEP_SERVICES_RUNNING = process.env.WACKO_KEEP_SERVICES_RUNNING === "true";
 const REQUIRE_MODELS_ON_START = process.env.WACKO_REQUIRE_MODELS_ON_START === "true";
+const AUTO_DOWNLOAD_MODELS = process.env.WACKO_AUTO_DOWNLOAD_MODELS !== "false";
 
 let mainWindow = null;
 let ollamaProcess = null;
@@ -215,6 +217,19 @@ async function verifyRequiredModels() {
   const installed = new Set((tags.models || []).map((model) => model.name));
   const missing = requiredModels().filter((model) => !installed.has(model));
   if (missing.length) {
+    if (AUTO_DOWNLOAD_MODELS) {
+      appendLog("ollama", `Missing models detected, starting first-launch download: ${missing.join(", ")}.`);
+      await downloadMissingModels(missing);
+      const recheckTags = await fetchJson(`${OLLAMA_URL}/api/tags`, 10000);
+      const recheckInstalled = new Set((recheckTags.models || []).map((model) => model.name));
+      const stillMissing = requiredModels().filter((model) => !recheckInstalled.has(model));
+      if (stillMissing.length) {
+        appendLog("ollama", `Continuing without models: ${stillMissing.join(", ")} still missing.`);
+        return false;
+      }
+      appendLog("ollama", `Required models are installed: ${requiredModels().join(", ")}.`);
+      return true;
+    }
     const message = [
       "Ollama is running, but required local models are missing.",
       `Missing: ${missing.join(", ")}`,
@@ -232,6 +247,97 @@ async function verifyRequiredModels() {
   }
   appendLog("ollama", `Required models are installed: ${requiredModels().join(", ")}.`);
   return true;
+}
+
+function openDownloadWindow(onReady) {
+  const win = new BrowserWindow({
+    width: 480,
+    height: 320,
+    resizable: false,
+    title: "Wacko Inc OS — Setting up",
+    icon: APP_ICON,
+    webPreferences: {
+      preload: path.join(__dirname, "download-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.webContents.once("did-finish-load", () => {
+    onReady();
+  });
+  win.loadFile(path.join(__dirname, "download-progress.html"));
+  return win;
+}
+
+function downloadMissingModels(missing) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let win = null;
+
+    function cleanupListeners() {
+      ipcMain.removeListener("download:retry", onRetry);
+      ipcMain.removeListener("download:skip", onSkip);
+    }
+
+    function attempt() {
+      ensureModelsDownloaded(missing, {
+        ollamaBaseUrl: OLLAMA_URL,
+        onModelStart: (model) => appendLog("ollama", `Downloading model: ${model}`),
+        onProgress: (model, status, percent) => {
+          if (!win.isDestroyed()) {
+            win.webContents.send("download:progress", { model, status, percent });
+          }
+        },
+        onModelDone: (model) => appendLog("ollama", `Finished downloading: ${model}`),
+      })
+        .then(() => {
+          if (settled) return;
+          settled = true;
+          cleanupListeners();
+          if (!win.isDestroyed()) {
+            win.close();
+          }
+          resolve();
+        })
+        .catch((error) => {
+          appendLog("ollama", `Model download failed: ${error.message}`);
+          if (!win.isDestroyed()) {
+            win.webContents.send("download:error", { model: error.model || "", message: error.message });
+          }
+          // Wait for the user to click Retry or Skip; do not resolve/reject yet.
+        });
+    }
+
+    function onRetry() {
+      attempt();
+    }
+
+    function onSkip() {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      if (!win.isDestroyed()) {
+        win.close();
+      }
+      resolve();
+    }
+
+    ipcMain.on("download:retry", onRetry);
+    ipcMain.on("download:skip", onSkip);
+
+    win = openDownloadWindow(() => {
+      attempt();
+    });
+
+    win.on("closed", () => {
+      if (!settled) {
+        settled = true;
+        cleanupListeners();
+        resolve();
+      }
+    });
+  });
 }
 
 async function startOllama() {
@@ -391,6 +497,9 @@ async function createWindow() {
 app.whenReady().then(createWindow);
 
 app.on("window-all-closed", () => {
+  if (!mainWindow) {
+    return;
+  }
   stopServices();
   if (process.platform !== "darwin") {
     app.quit();

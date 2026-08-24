@@ -2115,6 +2115,39 @@ def health():
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(raised.exception.detail, "Install a JDK.")
 
+    def test_list_coach_proposals_returns_recent_rows_newest_first(self):
+        from database.db import SessionLocal
+        from database.models import CoachingProposal
+        from services import coach_service
+
+        db = SessionLocal()
+        try:
+            first = CoachingProposal(target_role="designer", fix_type="prompt_addition", trigger_reason="threshold", evidence_summary="first")
+            db.add(first)
+            db.commit()
+            first_id = first.id
+            second = CoachingProposal(target_role="designer", fix_type="prompt_addition", trigger_reason="threshold", evidence_summary="second")
+            db.add(second)
+            db.commit()
+            second_id = second.id
+        finally:
+            db.close()
+
+        proposals = coach_service.list_coach_proposals()
+        ids = [p.id for p in proposals]
+        self.assertIn(first_id, ids)
+        self.assertIn(second_id, ids)
+        self.assertLess(ids.index(second_id), ids.index(first_id))
+
+    def test_list_coach_proposals_endpoint_returns_rows(self):
+        from api.main import list_coach_proposals_endpoint
+
+        with patch("api.main.list_coach_proposals", return_value=["a", "b"]) as mock_list:
+            result = list_coach_proposals_endpoint()
+
+        mock_list.assert_called_once()
+        self.assertEqual(result, ["a", "b"])
+
     def test_trigger_coach_review_endpoint_enqueues_job(self):
         from api.main import trigger_coach_review
 

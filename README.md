@@ -108,6 +108,8 @@ Or use the local setup helper:
 .\scripts\setup-models.ps1 -Fast
 ```
 
+**Model names must match exactly.** `ollama pull qwen2.5-coder` (with no tag, or a different tag like `qwen2.5-coder:3b-instruct`) does **not** satisfy `qwen2.5-coder:3b` — the app checks for the exact tag. Run `ollama list` and compare against the tags above; if they don't match, re-pull with the exact tag or edit `.env`'s `OLLAMA_*_MODEL` values to match what you actually have installed.
+
 Then create a `.env` file from `.env.example` and set:
 
 ```text
@@ -149,6 +151,30 @@ Stop the app:
 ```powershell
 .\scripts\stop-dev.ps1 -Port 8199
 ```
+
+### Rebuilding the frontend
+
+`api/static/` ships as a pre-built bundle, so the steps above are enough if you haven't touched `frontend/`. If you edit any frontend source file, rebuild it before starting the app:
+
+```powershell
+npm install
+npm run build:ui
+```
+
+This requires **Node.js 18 or newer**. If `npm run build:ui` fails with `Unexpected token '||='`, your active Node version is too old (Vite 6 needs a modern JS runtime) — switch to Node 18+ (e.g. `nvm use 18` or newer) and try again. The app itself (the running Python API) has no Node requirement; only rebuilding the UI does.
+
+### Coach Agent (self-improvement)
+
+Coach analyzes rejections, build repairs, and security findings per role and proposes prompt or model fixes — every proposal requires your approval before anything changes. It runs automatically (a background scheduler checks periodically, and rejections/security findings can trigger it immediately), or you can trigger a review yourself:
+
+- **UI:** open the "Coach" tab, optionally pick a role, and click "Trigger review now." Recent proposals are listed below the trigger form.
+- **API:** `POST /api/admin/coach/review` (optional `?target_role=<role>` query param; omit for a full-roster review).
+
+Coach uses the `manager` model tier (`qwen2.5:3b` by default) — make sure that model is pulled if you want reviews to actually draft a proposal rather than fail on the LLM call.
+
+### Troubleshooting: submitting a goal seems to do nothing
+
+If clicking "Start Company Workflow" (or any other action button) appears to do nothing, check for a dismissible error banner in the bottom-right corner — it now persists until you close it or take another action. The most common cause is a model-name mismatch: open `http://127.0.0.1:8199/api/runtime/health` and check `model_preflight.missing_models`. Every agent role's configured model (see `.env` and the models list above) must be pulled under its *exact* tag — `ollama pull qwen2.5-coder` alone is not the same as `qwen2.5-coder:3b`. Run `ollama list` to see what's actually installed and reconcile it against `.env`.
 
 Run as a desktop app:
 
@@ -198,15 +224,23 @@ npm install
 .\scripts\package-desktop.ps1 -ThinInstaller -RequireBundledRuntime
 ```
 
-The thin installer excludes `vendor/ollama-models`, which keeps the installer much smaller. After installation, pull the required models on the target PC. In development, run:
+The thin installer excludes `vendor/ollama-models`, which keeps the installer much smaller. As of this version, you no longer need to run a separate script afterward: **on first launch, if required models are missing, the app downloads them itself**, showing a progress screen before the main window opens. This needs an internet connection on first run only — once models are downloaded, later launches start normally with no network dependency for that step.
+
+The auto-download targets the small `-Fast` model set (`qwen2.5:3b`, `qwen2.5-coder:3b`) unless `.env` specifies different models. If the download fails or you have no internet connection on first launch, the progress screen offers "Retry" and "Continue without models" — the latter opens the app in the same degraded state as before (agent workflows blocked until models are installed by any means).
+
+To disable the automatic download entirely (e.g., in a restricted-network environment where an administrator provisions models another way), set in `.env`:
+
+```text
+WACKO_AUTO_DOWNLOAD_MODELS=false
+```
+
+You can still pull models manually at any time, in development or in an installed package:
 
 ```powershell
 .\scripts\install-ollama-models.ps1 -Fast
 ```
 
 In an installed package, the same script lives under the app resources folder and writes models to `%APPDATA%\wacko-inc-os\ollama-models`, which is the model store the desktop app uses by default.
-
-Use `-Fast` for the smaller `qwen2.5:3b` and `qwen2.5-coder:3b` models. Without `-Fast`, the script reads `.env` model settings and pulls those models. This mode needs an internet connection during setup/first run.
 
 To make missing models fatal during startup, set:
 

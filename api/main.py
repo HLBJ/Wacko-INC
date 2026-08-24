@@ -27,7 +27,7 @@ from services.approval_routing import reviewer_for_agent, reviewer_label
 from services.approval_service import approval_review_package, create_comment, delete_comment, format_review_feedback, list_comments_for_approval
 from services.architecture_contract import ensure_project_contract
 from services.backup_service import create_backup, list_backups, restore_backup
-from services.coach_service import enqueue_coach_review
+from services.coach_service import enqueue_coach_review, list_coach_proposals
 from services.company_report import build_company_digest, save_company_digest
 from services.email_service import list_outbox, queue_email, send_email, send_queued
 from services.finance_service import create_finance_entry, finance_summary, list_finance_entries
@@ -301,6 +301,11 @@ def company_digest():
 @app.post("/api/company/digest/save")
 def save_digest():
     return save_company_digest()
+
+
+@app.get("/api/coach/proposals")
+def list_coach_proposals_endpoint():
+    return list_coach_proposals()
 
 
 @app.post("/api/admin/coach/review")

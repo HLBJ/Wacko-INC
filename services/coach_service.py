@@ -10,6 +10,19 @@ from services.job_queue import start_job_or_queue
 from services.settings_service import get_settings
 
 
+def list_coach_proposals(limit: int = 50):
+    db = SessionLocal()
+    try:
+        return (
+            db.query(CoachingProposal)
+            .order_by(CoachingProposal.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+    finally:
+        db.close()
+
+
 def rejection_and_repair_points(role: str, window_days: int) -> int:
     since = utc_now() - timedelta(days=window_days)
     db = SessionLocal()

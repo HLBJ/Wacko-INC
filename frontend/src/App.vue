@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Database,
   Gauge,
+  GraduationCap,
   LayoutDashboard,
   LifeBuoy,
   Palette,
@@ -52,6 +53,7 @@ const navItems = [
   { id: "jobs", label: "Jobs", icon: TerminalSquare },
   { id: "support", label: "Support", icon: LifeBuoy },
   { id: "agents", label: "Agents", icon: Users },
+  { id: "coach", label: "Coach", icon: GraduationCap },
   { id: "settings", label: "Settings", icon: Settings },
   { id: "theme", label: "Theme", icon: Palette },
 ];
@@ -87,6 +89,8 @@ const state = reactive({
   supportTickets: [],
   settings: {},
   templates: {},
+  coachProposals: [],
+  coachTrigger: { targetRole: "", triggering: false },
   commandProjectId: null,
   manageProjectId: null,
   commandOverview: null,
@@ -114,6 +118,7 @@ const state = reactive({
     output_dir: "",
     stack: "auto",
     auto_start: true,
+    submitting: false,
   },
   taskForm: {
     project_id: "",
@@ -234,6 +239,9 @@ const ORG_LEVEL_DESCRIPTIONS = {
   "Senior Fullstack Engineer": "Approves specialist engineering work before it reaches Manager review.",
 };
 const ORG_LEVEL_ORDER = ["CEO", "Manager Agent", "Senior Fullstack Engineer"];
+const coachableAgents = computed(() =>
+  Object.entries(state.agents || {}).filter(([key]) => !["coach", "manager"].includes(key))
+);
 const agentHierarchy = computed(() => {
   const groups = {};
   for (const agent of Object.values(state.agents || {})) {
@@ -308,7 +316,6 @@ async function api(path, options = {}) {
 
 async function refresh() {
   state.refreshing = true;
-  state.error = "";
   try {
     const [
       runtime,
@@ -332,6 +339,7 @@ async function refresh() {
       supportTickets,
       settings,
       templates,
+      coachProposals,
     ] = await Promise.all([
       api("/api/runtime/health"),
       api("/api/projects"),
@@ -354,6 +362,7 @@ async function refresh() {
       api("/api/support-tickets"),
       api("/api/settings"),
       api("/api/templates"),
+      api("/api/coach/proposals"),
     ]);
     Object.assign(state, {
       runtime,
@@ -377,6 +386,7 @@ async function refresh() {
       supportTickets,
       settings,
       templates,
+      coachProposals,
     });
     if (!state.commandProjectId && projects.length) {
       state.commandProjectId = projects[0].id;
@@ -504,21 +514,45 @@ async function loadRuntimeLogs() {
 }
 
 async function submitGoal() {
-  if (!state.goal.text.trim()) return;
-  const result = await api("/api/goals", {
-    method: "POST",
-    body: JSON.stringify({
-      goal: state.goal.text,
-      auto_start: state.goal.auto_start,
-      output_dir: state.goal.output_dir || null,
-      stack: state.goal.stack || "auto",
-    }),
-  });
-  state.goal.text = "";
-  state.goal.output_dir = "";
-  showMessage(`Project created: ${result.project?.name || "new project"}.`);
-  await refresh();
-  state.view = "command";
+  if (!state.goal.text.trim() || state.goal.submitting) return;
+  state.goal.submitting = true;
+  state.error = "";
+  try {
+    const result = await api("/api/goals", {
+      method: "POST",
+      body: JSON.stringify({
+        goal: state.goal.text,
+        auto_start: state.goal.auto_start,
+        output_dir: state.goal.output_dir || null,
+        stack: state.goal.stack || "auto",
+      }),
+    });
+    state.goal.text = "";
+    state.goal.output_dir = "";
+    showMessage(`Project created: ${result.project?.name || "new project"}.`);
+    await refresh();
+    state.view = "command";
+  } catch (error) {
+    state.error = error.message;
+  } finally {
+    state.goal.submitting = false;
+  }
+}
+
+async function triggerCoachReview() {
+  if (state.coachTrigger.triggering) return;
+  state.coachTrigger.triggering = true;
+  state.error = "";
+  try {
+    const params = state.coachTrigger.targetRole ? `?target_role=${encodeURIComponent(state.coachTrigger.targetRole)}` : "";
+    const result = await api(`/api/admin/coach/review${params}`, { method: "POST" });
+    showMessage(`Coach review job #${result.job_id} enqueued.`);
+    await refresh();
+  } catch (error) {
+    state.error = error.message;
+  } finally {
+    state.coachTrigger.triggering = false;
+  }
 }
 
 async function suggestStack() {
@@ -1055,7 +1089,10 @@ onMounted(() => {
         </div>
       </header>
 
-      <div v-if="state.error" class="alert bad">{{ state.error }}</div>
+      <div v-if="state.error" class="alert bad dismissible">
+        {{ state.error }}
+        <button type="button" class="dismiss" @click="state.error = ''" aria-label="Dismiss">×</button>
+      </div>
       <div v-if="state.toast" class="toast">{{ state.toast }}</div>
 
       <section v-if="state.view === 'overview'" class="view-grid">
@@ -1149,7 +1186,10 @@ onMounted(() => {
             </label>
           </div>
           <label class="check"><input v-model="state.goal.auto_start" type="checkbox"> Automatically start agents after planning</label>
-          <button type="button" @click="submitGoal"><Sparkles :size="17" /> Start Company Workflow</button>
+          <button type="button" :disabled="state.goal.submitting" @click="submitGoal">
+            <Sparkles :size="17" /> {{ state.goal.submitting ? "Working…" : "Start Company Workflow" }}
+          </button>
+          <p v-if="state.goal.submitting" class="muted">Manager is drafting the project plan — this can take a while on a local model.</p>
         </article>
       </section>
 
@@ -1951,6 +1991,38 @@ onMounted(() => {
             <small>{{ agent.permissions?.scope }}</small>
           </article>
         </div>
+      </section>
+
+      <section v-if="state.view === 'coach'" class="workspace">
+        <article class="panel focus-panel">
+          <h3>Coach Agent</h3>
+          <p class="muted">Coach analyzes rejections, build repairs, and security findings per role, and proposes prompt or model fixes. Every proposal requires your approval before anything changes — approved proposals appear as normal tasks in the Approvals queue.</p>
+          <div class="form-grid">
+            <label>Role (optional)
+              <select v-model="state.coachTrigger.targetRole">
+                <option value="">Full roster review</option>
+                <option v-for="[key, agent] in coachableAgents" :key="key" :value="key">{{ agent.name }}</option>
+              </select>
+            </label>
+          </div>
+          <button type="button" :disabled="state.coachTrigger.triggering" @click="triggerCoachReview">
+            <GraduationCap :size="17" /> {{ state.coachTrigger.triggering ? "Enqueuing…" : "Trigger review now" }}
+          </button>
+        </article>
+        <article class="panel">
+          <h3>Recent Proposals</h3>
+          <p v-if="!state.coachProposals.length" class="muted">No coaching proposals yet.</p>
+          <div v-else class="list">
+            <div v-for="proposal in state.coachProposals" :key="proposal.id" class="list-row tall">
+              <span class="pill" :class="tone(proposal.status)">{{ proposal.status }}</span>
+              <div>
+                <strong>{{ proposal.target_role }} — {{ proposal.fix_type }}</strong>
+                <small>{{ proposal.trigger_reason }} / {{ proposal.created_at }}</small>
+                <p>{{ proposal.evidence_summary }}</p>
+              </div>
+            </div>
+          </div>
+        </article>
       </section>
 
       <section v-if="state.view === 'settings'" class="workspace">
