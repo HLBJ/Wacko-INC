@@ -1,6 +1,39 @@
 # Wacko Inc OS
 
-A local-first control panel for running a small AI software company from one machine.
+A local-first control panel that runs a small AI software company from one machine: describe what you want built, and a team of specialist AI agents plans it, builds it, tests it, and reviews it — with a human approving every consequential decision along the way.
+
+## What this is
+
+Wacko Inc OS is a desktop/local-server application that simulates a small software company staffed entirely by AI agents running on your own machine, talking to a local LLM (via [Ollama](https://ollama.com)) instead of a cloud API. You give it a goal in plain English — "build a customer support ticketing system" — and a Manager Agent plans the work, delegates it to specialist agents (frontend, backend, database, security, testing, and more), and coordinates the whole build → test → review cycle automatically. Every specialist's work is reviewed internally before it ever reaches you, and every high-impact decision (deployments, publishing, deleting data, security-relevant changes) waits for your explicit approval.
+
+Nothing leaves the machine: the LLM runs locally, generated code is written to disk under your control, and the whole system works offline once its models are downloaded. It ships as both a browser-based local web app and a packaged Windows desktop app.
+
+### How it works, roughly
+
+1. **You describe a goal.** The Manager Agent turns it into a project plan, a technology stack choice, and a set of delegated tasks.
+2. **Specialist agents implement the tasks** (frontend, backend, database design vs. implementation, security, testing, design), each restricted to the files their role is allowed to touch.
+3. **A Senior Fullstack Engineer reviews technical work first**, so you're not asked to approve every individual task — only the decisions that actually need a human.
+4. **Build and test checks run automatically**, and failures spawn their own fix tasks.
+5. **You review and approve** the final result — with full diffs, per-file comments, and the ability to send work back for another pass.
+6. **A Coach Agent watches how well each specialist is performing over time** (rejections, build failures, security findings) and proposes prompt or model improvements — itself gated behind your approval, never applied automatically.
+
+### Pros
+
+- **Fully local and private.** No code, project data, or prompts leave the machine — there's no cloud AI bill and no third-party data exposure, since everything runs against a local Ollama instance.
+- **End-to-end automation with real guardrails.** A single goal description turns into a planned, delegated, built, tested, and reviewed project, but nothing consequential happens without a human decision — the approval-gate model (see below) is load-bearing, not decorative.
+- **Extensible without code changes.** New languages/frameworks are added by dropping in a JSON stack definition (`stacks/*.json`); the agent roster, permissions, and prompts all derive from one registry rather than being hand-copied across the codebase.
+- **Self-improving.** The Coach Agent turns recurring mistakes (a role getting rejected repeatedly, a class of security finding, a pattern of build failures) into concrete proposed fixes instead of the same error recurring silently — again, always with a human approval step before anything changes.
+- **Runs on modest hardware.** Designed and tuned for a consumer-grade machine (24GB RAM, a GTX 1650-class GPU) using small quantized models, not a GPU cluster.
+- **Full audit trail.** Every task, build run, approval decision, and job is tracked; per-project CEO reports and a company-wide digest summarize state at any time.
+
+### Cons
+
+- **Local model quality is a real ceiling.** The small models this project targets (3B–8B parameters) are meaningfully weaker than commercial cloud models — output needs review, and complex or ambiguous tasks are more likely to need a retry or a human course-correction than they would with a frontier cloud model.
+- **Slower than cloud-hosted agents.** Local inference on consumer hardware is not fast; builds and reviews that a cloud-backed agent could do in seconds can take noticeably longer here.
+- **Single-user, single-machine by design.** There's no multi-user auth or team-collaboration model yet — it's built for one person running their own local instance, not a shared team deployment.
+- **Windows-first tooling.** Desktop packaging, PowerShell setup scripts, and the installer are all Windows-oriented today; other platforms aren't a first-class target yet.
+- **Some setup friction.** Ollama model tags must match exactly what the app expects (`qwen2.5-coder:3b`, not `qwen2.5-coder` or a different tag) — a mismatch silently blocks agent workflows until you check the runtime health page.
+- **Actively evolving.** This is a young, actively-developed project — some capabilities (e.g., the Coach Agent's evidence gathering, the online installer's first-launch download flow) are recent and still maturing; see "Next build targets" below for what's known to still be incomplete.
 
 ## What works in this v1
 
@@ -55,6 +88,7 @@ A local-first control panel for running a small AI software company from one mac
 - Browse generated project files, preview/edit text files, and ask agents to study/update an existing project.
 - Reject weak agent output when implementation tasks produce no real files, tiny placeholder files, or a one-file non-vertical-slice for larger app/system work.
 - Filter and comment on individual changed files during CEO approval review, with per-file feedback carried into the task the next time an agent works on it.
+- Analyze agent performance over time (rejections, build repairs, security findings) and propose prompt or model-tier improvements via the Coach Agent, always gated behind explicit approval.
 
 ## Agent workforce
 
@@ -88,14 +122,7 @@ pip install -r requirements.txt
 
 Ollama is only required when the Manager or specialist agents need to think or generate code. You can keep Ollama stopped while browsing the dashboard, reviewing files, running deterministic quality/security checks, and checking existing build logs.
 
-When you want agents to run, start Ollama and make sure these models are available:
-
-```powershell
-ollama pull qwen3:8b
-ollama pull qwen2.5-coder:7b
-```
-
-If those models are too slow on your machine, use smaller models:
+When you want agents to run, start Ollama and pull the default (fast) models:
 
 ```powershell
 ollama pull qwen2.5:3b
@@ -108,18 +135,14 @@ Or use the local setup helper:
 .\scripts\setup-models.ps1 -Fast
 ```
 
+If your hardware can handle larger models and you want higher-quality output at the cost of speed, use `qwen2.5:8b` / `qwen3:8b` / `qwen2.5-coder:7b` instead and set the matching `OLLAMA_*_MODEL` values in `.env`.
+
 **Model names must match exactly.** `ollama pull qwen2.5-coder` (with no tag, or a different tag like `qwen2.5-coder:3b-instruct`) does **not** satisfy `qwen2.5-coder:3b` — the app checks for the exact tag. Run `ollama list` and compare against the tags above; if they don't match, re-pull with the exact tag or edit `.env`'s `OLLAMA_*_MODEL` values to match what you actually have installed.
 
-Then create a `.env` file from `.env.example` and set:
+Copy `.env.example` to `.env` — its defaults already match the fast model set above:
 
-```text
-OLLAMA_MANAGER_MODEL=qwen2.5:3b
-OLLAMA_REVIEWER_MODEL=qwen2.5:3b
-OLLAMA_DEVELOPER_MODEL=qwen2.5-coder:3b
-OLLAMA_SECURITY_MODEL=qwen2.5-coder:3b
-OLLAMA_TESTING_MODEL=qwen2.5-coder:3b
-OLLAMA_TIMEOUT_SECONDS=99999
-OUTPUT_BASE_DIR=C:/Project
+```powershell
+copy .env.example .env
 ```
 
 Start the app:
@@ -176,7 +199,7 @@ Coach uses the `manager` model tier (`qwen2.5:3b` by default) — make sure that
 
 If clicking "Start Company Workflow" (or any other action button) appears to do nothing, check for a dismissible error banner in the bottom-right corner — it now persists until you close it or take another action. The most common cause is a model-name mismatch: open `http://127.0.0.1:8199/api/runtime/health` and check `model_preflight.missing_models`. Every agent role's configured model (see `.env` and the models list above) must be pulled under its *exact* tag — `ollama pull qwen2.5-coder` alone is not the same as `qwen2.5-coder:3b`. Run `ollama list` to see what's actually installed and reconcile it against `.env`.
 
-Run as a desktop app:
+### Run as a desktop app
 
 ```powershell
 npm install
@@ -224,7 +247,7 @@ npm install
 .\scripts\package-desktop.ps1 -ThinInstaller -RequireBundledRuntime
 ```
 
-The thin installer excludes `vendor/ollama-models`, which keeps the installer much smaller. As of this version, you no longer need to run a separate script afterward: **on first launch, if required models are missing, the app downloads them itself**, showing a progress screen before the main window opens. This needs an internet connection on first run only — once models are downloaded, later launches start normally with no network dependency for that step.
+The thin installer excludes `vendor/ollama-models`, which keeps the installer much smaller. **On first launch, if required models are missing, the app downloads them itself**, showing a progress screen before the main window opens. This needs an internet connection on first run only — once models are downloaded, later launches start normally with no network dependency for that step.
 
 The auto-download targets the small `-Fast` model set (`qwen2.5:3b`, `qwen2.5-coder:3b`) unless `.env` specifies different models. If the download fails or you have no internet connection on first launch, the progress screen offers "Retry" and "Continue without models" — the latter opens the app in the same degraded state as before (agent workflows blocked until models are installed by any means).
 
@@ -248,6 +271,12 @@ To make missing models fatal during startup, set:
 WACKO_REQUIRE_MODELS_ON_START=true
 ```
 
+Large ZIP packaging can still be slow on Windows. The script keeps ZIP creation as an explicit opt-in:
+
+```powershell
+.\scripts\package-desktop.ps1 -PortableZip -RequireBundledRuntime -ThinInstaller
+```
+
 ## First run checklist
 
 1. Open `dist-desktop/win-unpacked/Wacko Inc OS.exe`.
@@ -258,24 +287,6 @@ WACKO_REQUIRE_MODELS_ON_START=true
 6. Review Jobs for progress, Files for generated project code, Quality for build/completeness/security checks, and Approvals for final CEO decisions. Internal Fullstack and Manager reviews are shown for traceability but are handled automatically.
 7. Use Projects to rename, pause/archive, or remove test project records. Deleting a project record does not delete the generated project folder.
 8. Use Settings > Database Backups to restore a backup. The app creates a safety backup before restoring.
-
-For the same unpacked build explicitly:
-
-```powershell
-.\scripts\package-desktop.ps1 -DirOnly -RequireBundledRuntime -ThinInstaller
-```
-
-Large ZIP packaging can still be slow on Windows. The script keeps ZIP creation as an explicit opt-in:
-
-```powershell
-.\scripts\package-desktop.ps1 -PortableZip -RequireBundledRuntime -ThinInstaller
-```
-
-The NSIS installer target is still available for smaller builds where models are not embedded:
-
-```powershell
-.\scripts\package-desktop.ps1 -ThinInstaller -RequireBundledRuntime
-```
 
 Run local checks:
 
